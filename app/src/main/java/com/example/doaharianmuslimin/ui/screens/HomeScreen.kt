@@ -1020,15 +1020,23 @@ fun HomeScreen(
                                 }
                             }
 
-                            // Tulisan Menu dibawah kotak hitungan mundur sholat
-                            Text(
-                                text = "Menu",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.2.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 0.dp)
-                            )
+                            // Tulisan Layanan Utama dibawah kotak hitungan mundur sholat
+                            Column(modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 0.dp)) {
+                                Text(
+                                    text = "Layanan Utama",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.2.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(1.dp))
+                                Text(
+                                    text = "Temani aktivitas ibadahmu hari ini.",
+                                    fontSize = 10.sp,
+                                    lineHeight = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
 
                             // 3. Grid 8 Menu Utama (4 Kolom x 2 Baris)
                             MainMenuGrid(

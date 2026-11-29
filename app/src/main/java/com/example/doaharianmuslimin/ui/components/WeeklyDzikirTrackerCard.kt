@@ -101,7 +101,7 @@ fun WeeklyDzikirTrackerCard(
     ) {
         // 1. Header Judul & Subtitle
         Text(
-            text = "Pekan Ini",
+            text = "Capaian Dzikir",
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.2.sp,
@@ -109,8 +109,9 @@ fun WeeklyDzikirTrackerCard(
         )
         Spacer(modifier = Modifier.height(1.dp))
         Text(
-            text = "$completedDzikirCount dari 14 dzikir selesai",
-            fontSize = 11.5.sp,
+            text = "Selesaikan dzikir harianmu pekan ini ($completedDzikirCount/14)",
+            fontSize = 10.sp,
+            lineHeight = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
