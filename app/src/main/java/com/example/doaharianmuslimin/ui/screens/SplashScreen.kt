@@ -1,9 +1,5 @@
 package com.example.doaharianmuslimin.ui.screens
 
-import androidx.compose.animation.core.EaseInOutCubic
-import androidx.compose.animation.core.EaseOutBack
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -14,9 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -33,35 +27,8 @@ import kotlinx.coroutines.delay
 fun SplashScreen(
     onSplashFinished: () -> Unit
 ) {
-    var startAnimation by remember { mutableStateOf(false) }
-
-    val logoFadeAlpha by animateFloatAsState(
-        targetValue = if (startAnimation) 1f else 0f,
-        animationSpec = tween(durationMillis = 900, easing = EaseInOutCubic),
-        label = "logoFadeAlpha"
-    )
-
-    val logoScale by animateFloatAsState(
-        targetValue = if (startAnimation) 1f else 0.82f,
-        animationSpec = tween(durationMillis = 1000, easing = EaseOutBack),
-        label = "logoScale"
-    )
-
-    val textFadeAlpha by animateFloatAsState(
-        targetValue = if (startAnimation) 1f else 0f,
-        animationSpec = tween(durationMillis = 800, delayMillis = 300, easing = EaseInOutCubic),
-        label = "textFadeAlpha"
-    )
-
-    val bottomFadeAlpha by animateFloatAsState(
-        targetValue = if (startAnimation) 1f else 0f,
-        animationSpec = tween(durationMillis = 800, delayMillis = 500, easing = EaseInOutCubic),
-        label = "bottomFadeAlpha"
-    )
-
     LaunchedEffect(Unit) {
-        startAnimation = true
-        delay(2200)
+        delay(1200)
         onSplashFinished()
     }
 
@@ -88,12 +55,9 @@ fun SplashScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Container Logo Putih
+            // Container Logo Putih (Static tanpa animasi)
             Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .scale(logoScale)
-                    .alpha(logoFadeAlpha)
+                contentAlignment = Alignment.Center
             ) {
                 // Outer Subtle Halo
                 Surface(
@@ -128,8 +92,7 @@ fun SplashScreen(
 
             // Nama Aplikasi (Clean Adzkaruna)
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.alpha(textFadeAlpha)
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -171,14 +134,13 @@ fun SplashScreen(
             }
         }
 
-        // Konten Bawah: Copyright & Versi Terbaru
+        // Konten Bawah: Copyright & Versi Terbaru (Static)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(bottom = if (isLandscape) 10.dp else 24.dp, start = 16.dp, end = 16.dp)
-                .alpha(bottomFadeAlpha),
+                .padding(bottom = if (isLandscape) 10.dp else 24.dp, start = 16.dp, end = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
