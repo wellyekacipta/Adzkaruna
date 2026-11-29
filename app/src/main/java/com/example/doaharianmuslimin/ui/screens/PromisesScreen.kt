@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import com.example.doaharianmuslimin.data.AllahPromiseRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
 import com.example.doaharianmuslimin.ui.theme.UthmanicFontFamily
+import com.example.doaharianmuslimin.ui.theme.topAppBarColor
 
 private val PromiseCardShape = RoundedCornerShape(16.dp)
 private val PromiseBannerShape = RoundedCornerShape(14.dp)
@@ -66,7 +67,7 @@ fun PromisesScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary
+                    containerColor = MaterialTheme.colorScheme.topAppBarColor
                 )
             )
         }

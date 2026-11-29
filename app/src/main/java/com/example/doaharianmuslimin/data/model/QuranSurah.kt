@@ -8,6 +8,7 @@ data class QuranAyat(
     val arabic: String,
     val latin: String,
     val translation: String,
+    val arabicTajweed: String = "",
     val audioUrl: String = "",
     val tafsir: String = "",
     val surahNumber: Int = 0

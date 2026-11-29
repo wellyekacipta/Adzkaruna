@@ -4,7 +4,6 @@ import androidx.compose.ui.graphics.Color
 
 // Hijau Tosca & Putih Palette (Default)
 val PrimaryTosca = Color(0xFF00897B)        // Fresh Islamic Tosca Green
-val PrimaryToscaDark = Color(0xFF004D40)    // Deep Elegant Tosca
 val PrimaryToscaLight = Color(0xFF26A69A)   // Vibrant Light Tosca
 val SecondaryTosca = Color(0xFF00796B)      // Medium Dark Tosca
 val AccentGold = Color(0xFFFFB300)          // Warm Gold Accent
@@ -18,16 +17,21 @@ val TextPrimaryLight = Color(0xFF00363A)     // Deep tosca-tinted dark text
 val TextSecondaryLight = Color(0xFF4A6B68)   // Muted tosca text
 val CardBorderLight = Color(0xFFB2DFDB)      // Soft tosca outline
 
-// Dark Theme - Deep Midnight Tosca
-val DarkBackground = Color(0xFF081716)       // Midnight Tosca
-val DarkSurface = Color(0xFF0F2624)          // Dark Tosca Surface
-val DarkSurfaceCard = Color(0xFF143330)      // Dark Tosca Card
-val ToscaContainerDark = Color(0xFF004D40)
-val OnToscaContainerDark = Color(0xFFB2DFDB)
+// Dark Theme - Warna "Saat Sore" (Mode Gelap)
+val DarkSkyA = Color(0xFF087D80)             // Gradien Kartu Sore --sky-a
+val DarkSkyB = Color(0xFF075E68)             // Gradien Kartu Sore --sky-b
+val DarkSkyC = Color(0xFF123F57)             // Gradien Kartu Sore --sky-c
+val PrimaryToscaDark = DarkSkyA              // Deep Elegant Tosca Mode Gelap (#087D80)
+val DarkBackground = Color(0xFF071C19)       // Latar Belakang Gelap (body background)
+val DarkSurface = Color(0xFF0C2420)          // Dark Surface harmonized
+val DarkSurfaceCard = Color(0xFF102E29)      // Dark Card Surface
+val ToscaContainerDark = Color(0xFF075E68)   // Container Gelap
+val OnToscaContainerDark = Color(0xFFD2F2E9) // On Container Gelap
+val AccentSore = Color(0xFFFFE2A0)           // Aksen Sore & Glow Bulan
 val PrimaryToscaDarkTheme = Color(0xFF4DB6AC)// Luminous Tosca for dark mode
-val TextPrimaryDark = Color(0xFFE0F2F1)
-val TextSecondaryDark = Color(0xFF80CBC4)
-val CardBorderDark = Color(0xFF1E4844)
+val TextPrimaryDark = Color(0xFFF5FFFC)      // Teks Terang / Konten (--ink)
+val TextSecondaryDark = Color(0xFFD2F2E9)    // Teks Sekunder (--sub)
+val CardBorderDark = Color(0xFF286D61)       // Border Gelap
 
 // Mode Merah & Putih Palette
 val PrimaryRed = Color(0xFFC62828)           // Elegant Islamic Crimson / Ruby Red

@@ -65,7 +65,7 @@ fun SplashScreen(
         onSplashFinished()
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(
@@ -78,6 +78,8 @@ fun SplashScreen(
                 )
             )
     ) {
+        val isLandscape = maxHeight < 480.dp
+
         // Konten Tengah: Logo Adzkaruna Putih & Nama Adzkaruna
         Column(
             modifier = Modifier
@@ -97,15 +99,15 @@ fun SplashScreen(
                 Surface(
                     shape = CircleShape,
                     color = Color.White.copy(alpha = 0.12f),
-                    modifier = Modifier.size(136.dp)
+                    modifier = Modifier.size(if (isLandscape) 92.dp else 136.dp)
                 ) {}
 
                 // Inner Container Logo
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
+                    shape = RoundedCornerShape(if (isLandscape) 20.dp else 28.dp),
                     color = Color.White.copy(alpha = 0.18f),
                     shadowElevation = 0.dp,
-                    modifier = Modifier.size(110.dp)
+                    modifier = Modifier.size(if (isLandscape) 76.dp else 110.dp)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -115,14 +117,14 @@ fun SplashScreen(
                             painter = painterResource(id = R.drawable.app_logo_kufi),
                             contentDescription = "Logo Adzkaruna",
                             modifier = Modifier
-                                .size(78.dp)
-                                .clip(RoundedCornerShape(18.dp))
+                                .size(if (isLandscape) 52.dp else 78.dp)
+                                .clip(RoundedCornerShape(if (isLandscape) 12.dp else 18.dp))
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 16.dp))
 
             // Nama Aplikasi (Clean Adzkaruna)
             Column(
@@ -132,7 +134,7 @@ fun SplashScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "Adzkaruna",
-                        fontSize = 26.sp,
+                        fontSize = if (isLandscape) 22.sp else 26.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp,
                         color = Color.White
@@ -158,11 +160,11 @@ fun SplashScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(1.5.dp))
 
                 Text(
                     text = "Doa & Dzikir Harian Muslimin",
-                    fontSize = 11.5.sp,
+                    fontSize = if (isLandscape) 10.5.sp else 11.5.sp,
                     color = Color.White.copy(alpha = 0.9f),
                     fontWeight = FontWeight.Medium
                 )
@@ -173,27 +175,30 @@ fun SplashScreen(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(bottom = 26.dp, start = 16.dp, end = 16.dp)
+                .padding(bottom = if (isLandscape) 10.dp else 24.dp, start = 16.dp, end = 16.dp)
                 .alpha(bottomFadeAlpha),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = "Copyright © 2026 Adzkaruna. All Rights Reserved.",
-                fontSize = 9.5.sp,
+                fontSize = 8.5.sp,
                 color = Color.White.copy(alpha = 0.92f),
                 fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
             Text(
-                text = "Versi 1.66.0",
-                fontSize = 9.sp,
+                text = "Versi 1.71.0",
+                fontSize = 8.sp,
                 color = Color.White.copy(alpha = 0.8f),
                 fontWeight = FontWeight.Normal,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }

@@ -2,6 +2,7 @@ package com.example.doaharianmuslimin.ui.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -17,10 +18,10 @@ private val DarkColorScheme = darkColorScheme(
     primary = Color(0xFF80CBC4),
     onPrimary = DarkBackground,
     primaryContainer = ToscaContainerDark,
-    onPrimaryContainer = Color(0xFFE0F2F1),
-    secondary = AccentGold,
+    onPrimaryContainer = OnToscaContainerDark,
+    secondary = AccentSore,
     onSecondary = DarkBackground,
-    tertiary = PrimaryToscaLight,
+    tertiary = DarkSkyC,
     background = DarkBackground,
     surface = DarkSurface,
     surfaceVariant = DarkSurfaceCard,
@@ -29,6 +30,9 @@ private val DarkColorScheme = darkColorScheme(
     onSurfaceVariant = TextSecondaryDark,
     outline = CardBorderDark
 )
+
+val ColorScheme.topAppBarColor: Color
+    get() = if (this.background == DarkBackground) PrimaryToscaDark else this.primary
 
 private val LightColorScheme = lightColorScheme(
     primary = PrimaryTosca,
@@ -97,11 +101,14 @@ fun DoaHarianMusliminTheme(
 
     val view = LocalView.current
     if (!view.isInEditMode) {
+        val window = (view.context as? Activity)?.window
         SideEffect {
-            val window = (view.context as Activity).window
-            val isDarkEffective = themeMode == AppThemeMode.DARK || (themeMode == AppThemeMode.SYSTEM && isSystemDark)
-            window.statusBarColor = if (isDarkEffective) PrimaryToscaDark.toArgb() else colorScheme.primary.toArgb()
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
+            if (window != null) {
+                if (window.statusBarColor != android.graphics.Color.TRANSPARENT) {
+                    window.statusBarColor = android.graphics.Color.TRANSPARENT
+                }
+                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
+            }
         }
     }
 

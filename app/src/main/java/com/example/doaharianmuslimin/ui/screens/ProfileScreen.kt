@@ -589,7 +589,7 @@ fun ProfileScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = "Doa & Dzikir Harian Muslimin v1.66.0",
+                                    text = "Doa & Dzikir Harian Muslimin v1.71.0",
                                     fontSize = 11.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -600,16 +600,16 @@ fun ProfileScreen(
 
                         Text(
                             text = "Aplikasi islami komprehensif tanpa iklan mengganggu: kumpulan doa harian shahih, 114 surat Al-Qur'an Mushaf Madinah, arah kiblat akurasi sensor, dan jadwal sholat resmi Kemenag RI.",
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
+                            fontSize = 10.5.sp,
+                            lineHeight = 15.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
                         Spacer(modifier = Modifier.height(10.dp))
 
                         Text(
-                            text = "© 2026 Adzkaruna • Dibuat dengan niat ibadah & amal jariyah.",
-                            fontSize = 10.5.sp,
+                            text = "© 2026 Adzkaruna",
+                            fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                         )
                     }

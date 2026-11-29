@@ -6,8 +6,12 @@ import android.graphics.BitmapFactory
 import com.example.doaharianmuslimin.data.model.MushafLine
 import com.example.doaharianmuslimin.data.model.MushafPageData
 import com.example.doaharianmuslimin.data.model.MushafWord
+import com.example.doaharianmuslimin.data.model.QcfVerse
 import com.example.doaharianmuslimin.data.model.QuranAyat
 import com.example.doaharianmuslimin.data.model.QuranSurah
+import com.example.doaharianmuslimin.data.model.SurahLine
+import com.example.doaharianmuslimin.util.QcfFontManager
+import com.example.doaharianmuslimin.util.TajweedHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -336,6 +340,23 @@ object QuranRepository {
                         ayats = ayatsList
                     )
 
+                    // Enrich with official Mushaf Al Madinah V2 Tajweed from Quran.com API v4
+                    try {
+                        val tajweedMap = getSurahTajweedMap(number)
+                        val uthmaniMap = getSurahUthmaniMap(number)
+                        if (tajweedMap.isNotEmpty() || uthmaniMap.isNotEmpty()) {
+                            val enrichedAyats = ayatsList.map { ayat ->
+                                ayat.copy(
+                                    arabic = uthmaniMap[ayat.number] ?: ayat.arabic,
+                                    arabicTajweed = tajweedMap[ayat.number] ?: ""
+                                )
+                            }
+                            val enrichedSurah = surah.copy(ayats = enrichedAyats)
+                            surahCache[number] = enrichedSurah
+                            return@withContext enrichedSurah
+                        }
+                    } catch (_: Exception) {}
+
                     // Cache for instantaneous re-opening
                     surahCache[number] = surah
                     surah
@@ -431,10 +452,627 @@ object QuranRepository {
         return 1
     }
 
+    private val surahTajweedCache = mutableMapOf<Int, Map<Int, String>>()
+    private val surahUthmaniCache = mutableMapOf<Int, Map<Int, String>>()
+
+    /**
+     * Mengambil data tajwid resmi Mushaf Al Madinah V2 per surah dari API Quran.com v4
+     */
+    suspend fun getSurahTajweedMap(surahNumber: Int): Map<Int, String> {
+        surahTajweedCache[surahNumber]?.let { return it }
+        return withContext(Dispatchers.IO) {
+            try {
+                val url = URL("https://api.quran.com/api/v4/quran/verses/uthmani_tajweed?chapter_number=$surahNumber")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.connectTimeout = 6000
+                conn.readTimeout = 6000
+                if (conn.responseCode == 200) {
+                    val str = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(str)
+                    val versesArr = json.getJSONArray("verses")
+                    val map = mutableMapOf<Int, String>()
+                    for (i in 0 until versesArr.length()) {
+                        val vObj = versesArr.getJSONObject(i)
+                        val vKey = vObj.getString("verse_key")
+                        val aNum = vKey.split(":").getOrNull(1)?.toIntOrNull() ?: (i + 1)
+                        val tajText = vObj.getString("text_uthmani_tajweed")
+                        map[aNum] = tajText
+                    }
+                    surahTajweedCache[surahNumber] = map
+                    map
+                } else emptyMap()
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+    }
+
+    /**
+     * Mengambil teks rasm Utsmani resmi Mushaf Al Madinah V2 per surah dari API Quran.com v4
+     */
+    suspend fun getSurahUthmaniMap(surahNumber: Int): Map<Int, String> {
+        surahUthmaniCache[surahNumber]?.let { return it }
+        return withContext(Dispatchers.IO) {
+            try {
+                val url = URL("https://api.quran.com/api/v4/quran/verses/uthmani?chapter_number=$surahNumber")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.connectTimeout = 6000
+                conn.readTimeout = 6000
+                if (conn.responseCode == 200) {
+                    val str = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(str)
+                    val versesArr = json.getJSONArray("verses")
+                    val map = mutableMapOf<Int, String>()
+                    for (i in 0 until versesArr.length()) {
+                        val vObj = versesArr.getJSONObject(i)
+                        val vKey = vObj.getString("verse_key")
+                        val aNum = vKey.split(":").getOrNull(1)?.toIntOrNull() ?: (i + 1)
+                        val uthText = vObj.getString("text_uthmani")
+                        map[aNum] = uthText
+                    }
+                    surahUthmaniCache[surahNumber] = map
+                    map
+                } else emptyMap()
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+    }
+
+    private val surahQcfVersesCache = mutableMapOf<Int, List<QcfVerse>>()
+
+    /**
+     * Mengambil daftar ayat lengkap (1 ayat = 1 baris mandiri) dengan kumpulan kata,
+     * kode kaligrafi QCF V2 (code_v2), teks rasm Utsmani, dan terjemahan Kemenag RI.
+     */
+    suspend fun getSurahQcfVerses(surahNumber: Int, context: Context?): List<QcfVerse> {
+        val safeSurah = surahNumber.coerceIn(1, 114)
+        surahQcfVersesCache[safeSurah]?.let { return it }
+
+        return withContext(Dispatchers.IO) {
+            val cacheFile = if (context != null) {
+                val dir = File(context.cacheDir, "mushaf_surah_verses")
+                if (!dir.exists()) dir.mkdirs()
+                File(dir, "surah_${safeSurah}_qcf_v4_tajweed.json")
+            } else null
+
+            var jsonContent: String? = null
+            if (cacheFile != null && cacheFile.exists() && cacheFile.length() > 500) {
+                try {
+                    val cached = cacheFile.readText()
+                    if (cached.contains("text_uthmani_tajweed") && cached.contains("rule")) {
+                        jsonContent = cached
+                    } else {
+                        cacheFile.delete()
+                    }
+                } catch (_: Exception) {}
+            }
+            if (context != null) {
+                try {
+                    val oldV2 = File(File(context.cacheDir, "mushaf_surah_verses"), "surah_${safeSurah}_qcf_v2.json")
+                    if (oldV2.exists()) oldV2.delete()
+                } catch (_: Exception) {}
+            }
+
+            if (jsonContent.isNullOrBlank()) {
+                try {
+                    val url = URL("https://api.quran.com/api/v4/verses/by_chapter/$safeSurah?words=true&mushaf=19&per_page=300&word_fields=code_v2,text_uthmani,text_uthmani_tajweed,line_number,page_number")
+                    val conn = url.openConnection() as HttpURLConnection
+                    conn.connectTimeout = 15000
+                    conn.readTimeout = 25000
+                    conn.setRequestProperty("Accept-Encoding", "gzip")
+                    conn.setRequestProperty("User-Agent", "Adzkaruna-Android-App")
+                    conn.instanceFollowRedirects = true
+                    if (conn.responseCode == 200) {
+                        val stream = if ("gzip".equals(conn.contentEncoding, ignoreCase = true)) {
+                            java.util.zip.GZIPInputStream(conn.inputStream)
+                        } else {
+                            conn.inputStream
+                        }
+                        val str = stream.bufferedReader().use { it.readText() }
+                        if (str.contains("text_uthmani_tajweed")) {
+                            cacheFile?.writeText(str)
+                            jsonContent = str
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+
+            val surahDetail = getSurahDetail(safeSurah)
+            val ayatsDetailMap = surahDetail?.ayats?.associateBy { it.number } ?: emptyMap()
+
+            val versesList = mutableListOf<QcfVerse>()
+            val pagesToPrefetch = mutableSetOf<Int>()
+
+            if (!jsonContent.isNullOrBlank()) {
+                try {
+                    val json = JSONObject(jsonContent)
+                    val versesArr = json.getJSONArray("verses")
+
+                    for (v in 0 until versesArr.length()) {
+                        val vObj = versesArr.getJSONObject(v)
+                        val vKey = vObj.getString("verse_key")
+                        val aNum = vObj.optInt("verse_number", v + 1)
+
+                        val wordsArr = vObj.getJSONArray("words")
+                        val wordList = mutableListOf<MushafWord>()
+                        var versePage = 1
+
+                        for (w in 0 until wordsArr.length()) {
+                            val wObj = wordsArr.getJSONObject(w)
+                            val pNum = wObj.optInt("page_number", 1)
+                            versePage = pNum
+                            pagesToPrefetch.add(pNum)
+
+                            val word = MushafWord(
+                                id = wObj.optInt("id", 0),
+                                position = wObj.optInt("position", 0),
+                                lineNumber = wObj.optInt("line_number", 1),
+                                charTypeName = wObj.optString("char_type_name", "word"),
+                                textUthmani = wObj.optString("text_uthmani", ""),
+                                textUthmaniTajweed = wObj.optString("text_uthmani_tajweed", ""),
+                                codeV2 = wObj.optString("code_v2", ""),
+                                verseKey = vKey,
+                                surahNumber = safeSurah,
+                                verseNumber = aNum
+                            )
+                            wordList.add(word)
+                        }
+
+                        val detail = ayatsDetailMap[aNum]
+                        val textUth = wordList.joinToString(" ") { it.textUthmani }
+                        val textTaj = wordList.joinToString(" ") { it.textUthmaniTajweed.ifBlank { it.textUthmani } }
+
+                        versesList.add(
+                            QcfVerse(
+                                surahNumber = safeSurah,
+                                verseNumber = aNum,
+                                verseKey = vKey,
+                                pageNumber = versePage,
+                                words = wordList,
+                                textUthmani = textUth,
+                                textTajweed = textTaj,
+                                translation = detail?.translation ?: "",
+                                latin = detail?.latin ?: "",
+                                audioUrl = detail?.audioUrl ?: ""
+                            )
+                        )
+                    }
+                } catch (_: Exception) {}
+            }
+
+            if (context != null && pagesToPrefetch.isNotEmpty()) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    for (page in pagesToPrefetch) {
+                        QcfFontManager.getOrDownloadFont(context, page, isTajweed = true)
+                    }
+                }
+            }
+
+            if (versesList.isNotEmpty()) {
+                surahQcfVersesCache[safeSurah] = versesList
+                return@withContext versesList
+            }
+
+            val fallback = surahDetail?.ayats?.map { ayat ->
+                QcfVerse(
+                    surahNumber = safeSurah,
+                    verseNumber = ayat.number,
+                    verseKey = "$safeSurah:${ayat.number}",
+                    pageNumber = getStartPageForSurah(safeSurah),
+                    textUthmani = ayat.arabic,
+                    textTajweed = ayat.arabicTajweed.ifBlank { ayat.arabic },
+                    translation = ayat.translation,
+                    latin = ayat.latin,
+                    audioUrl = ayat.audioUrl
+                )
+            } ?: emptyList()
+
+            surahQcfVersesCache[safeSurah] = fallback
+            fallback
+        }
+    }
+
+    private val surahLinesCache = mutableMapOf<Int, List<SurahLine>>()
+
+    /**
+     * Mengambil daftar baris teks Mushaf Madinah (QPC Hafs) per surah dari API Quran.com v4
+     * disusun berdasarkan metadata line_number dan page_number asli dengan pewarnaan tajwid resmi.
+     */
+    suspend fun getSurahLines(surahNumber: Int, context: Context?): List<SurahLine> {
+        val safeSurah = surahNumber.coerceIn(1, 114)
+        surahLinesCache[safeSurah]?.let { return it }
+
+        return withContext(Dispatchers.IO) {
+            val cacheFile = if (context != null) {
+                val dir = File(context.cacheDir, "mushaf_surah_lines")
+                if (!dir.exists()) dir.mkdirs()
+                File(dir, "surah_${safeSurah}_lines.json")
+            } else null
+
+            var jsonContent: String? = null
+            if (cacheFile != null && cacheFile.exists() && cacheFile.length() > 500) {
+                try {
+                    jsonContent = cacheFile.readText()
+                } catch (_: Exception) {}
+            }
+
+            if (jsonContent.isNullOrBlank()) {
+                try {
+                    val url = URL("https://api.quran.com/api/v4/verses/by_chapter/$safeSurah?words=true&mushaf=1&per_page=300&word_fields=line_number,text_uthmani,text_uthmani_tajweed")
+                    val conn = url.openConnection() as HttpURLConnection
+                    conn.connectTimeout = 10000
+                    conn.readTimeout = 12000
+                    if (conn.responseCode == 200) {
+                        val str = conn.inputStream.bufferedReader().use { it.readText() }
+                        cacheFile?.writeText(str)
+                        jsonContent = str
+                    }
+                } catch (_: Exception) {}
+            }
+
+            val linesList = mutableListOf<SurahLine>()
+            if (!jsonContent.isNullOrBlank()) {
+                try {
+                    val json = JSONObject(jsonContent)
+                    val versesArr = json.getJSONArray("verses")
+
+                    val groupedMap = linkedMapOf<Int, MutableList<MushafWord>>()
+                    val pageByGroup = mutableMapOf<Int, Int>()
+                    val lineByGroup = mutableMapOf<Int, Int>()
+
+                    for (v in 0 until versesArr.length()) {
+                        val vObj = versesArr.getJSONObject(v)
+                        val vKey = vObj.getString("verse_key")
+                        val parts = vKey.split(":")
+                        val sNum = parts.getOrNull(0)?.toIntOrNull() ?: safeSurah
+                        val aNum = parts.getOrNull(1)?.toIntOrNull() ?: (v + 1)
+
+                        val wordsArr = vObj.getJSONArray("words")
+                        for (w in 0 until wordsArr.length()) {
+                            val wObj = wordsArr.getJSONObject(w)
+                            val pNum = wObj.optInt("page_number", 1)
+                            val lNum = wObj.optInt("line_number", 1)
+                            val textUth = wObj.optString("text_uthmani", "")
+                            val textTaj = if (wObj.has("text_uthmani_tajweed") && !wObj.isNull("text_uthmani_tajweed")) {
+                                wObj.getString("text_uthmani_tajweed")
+                            } else {
+                                textUth
+                            }
+                            val word = MushafWord(
+                                id = wObj.optInt("id", 0),
+                                position = wObj.optInt("position", 0),
+                                lineNumber = lNum,
+                                charTypeName = wObj.optString("char_type_name", "word"),
+                                textUthmani = textUth,
+                                textUthmaniTajweed = textTaj,
+                                codeV2 = wObj.optString("code_v2", ""),
+                                verseKey = vKey,
+                                surahNumber = sNum,
+                                verseNumber = aNum
+                            )
+                            val groupKey = pNum * 100 + lNum
+                            groupedMap.getOrPut(groupKey) { mutableListOf() }.add(word)
+                            pageByGroup[groupKey] = pNum
+                            lineByGroup[groupKey] = lNum
+                        }
+                    }
+
+                    var isFirstLine = true
+                    for ((groupKey, words) in groupedMap) {
+                        val pNum = pageByGroup[groupKey] ?: 1
+                        val lNum = lineByGroup[groupKey] ?: 1
+                        val textUth = words.joinToString(" ") { it.textUthmani }
+                        val textTaj = words.joinToString(" ") { it.textUthmaniTajweed.ifBlank { it.textUthmani } }
+                        val verseNums = words.map { it.verseNumber }.distinct()
+                        linesList.add(
+                            SurahLine(
+                                surahNumber = safeSurah,
+                                pageNumber = pNum,
+                                lineNumber = lNum,
+                                textUthmani = textUth,
+                                textUthmaniTajweed = textTaj,
+                                words = words,
+                                verseNumbers = verseNums,
+                                isSurahStart = isFirstLine
+                            )
+                        )
+                        isFirstLine = false
+                    }
+                } catch (_: Exception) {}
+            }
+
+            if (linesList.isNotEmpty()) {
+                surahLinesCache[safeSurah] = linesList
+                return@withContext linesList
+            }
+
+            // Fallback cerdas jika offline & belum ada cache: ambil dari ayat surah
+            val fallbackSurah = getSurahDetail(safeSurah)
+            val fallbackLines = fallbackSurah?.ayats?.mapIndexed { index, ayat ->
+                SurahLine(
+                    surahNumber = safeSurah,
+                    pageNumber = getStartPageForSurah(safeSurah),
+                    lineNumber = index + 1,
+                    textUthmani = ayat.arabic,
+                    textUthmaniTajweed = ayat.arabicTajweed.ifBlank { ayat.arabic },
+                    verseNumbers = listOf(ayat.number),
+                    isSurahStart = index == 0
+                )
+            } ?: emptyList()
+
+            surahLinesCache[safeSurah] = fallbackLines
+            fallbackLines
+        }
+    }
+
+    private val pageSvgCache = android.util.LruCache<Int, String>(24)
+    private val pageTajweedCssCache = android.util.LruCache<String, String>(48)
+
+    /**
+     * Mengambil konten raw SVG halaman Mushaf Madinah (1..604) resmi King Fahd Complex (KFGQPC 1441).
+     * Format SVG decomposed letters resmi (v2.0.0) memuat elemen word & letter yang dapat diwarnai tajwid
+     * serta path polygon setiap ayat (<path class="ayahPolygon" surah="..." ayah="...">) untuk interaksi tap/bottom sheet.
+     */
+    suspend fun getMushafPageSvg(context: Context, pageNumber: Int): String? {
+        val safePage = pageNumber.coerceIn(1, 604)
+        pageSvgCache.get(safePage)?.let { return it }
+
+        return withContext(Dispatchers.IO) {
+            val padded = String.format(Locale.US, "%03d", safePage)
+            val dir = File(context.cacheDir, "mushaf_svg_pages")
+            if (!dir.exists()) dir.mkdirs()
+            val cacheFile = File(dir, "page_$padded.svg")
+
+            if (cacheFile.exists() && cacheFile.length() > 500) {
+                try {
+                    val svgContent = cacheFile.readText()
+                    if (svgContent.contains("<svg") && svgContent.contains("data-word-key")) {
+                        pageSvgCache.put(safePage, svgContent)
+                        return@withContext svgContent
+                    }
+                } catch (_: Exception) {}
+            }
+
+            // 1. Coba download format decomposed letters resmi KFGQPC v2.0.0
+            var downloadedSvg: String? = null
+            try {
+                val lettersUrl = URL("https://cdn.quran.ws/svg/elements/v2.0.0/letters/pages/$padded.svg")
+                val conn = lettersUrl.openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 12000
+                conn.instanceFollowRedirects = true
+                if (conn.responseCode == 200) {
+                    val text = conn.inputStream.bufferedReader().use { it.readText() }
+                    if (text.contains("<svg") && text.contains("data-word-key")) {
+                        downloadedSvg = text
+                    }
+                }
+            } catch (_: Exception) {}
+
+            // Fallback ke format statis jika format decomposed gagal
+            if (downloadedSvg == null) {
+                val fallbackUrls = listOf(
+                    "https://cdn.quran.ws/svg/pages/v1.1.1/hafs-kfqc/$padded.svg",
+                    "https://raw.githubusercontent.com/quran-ws/quran-svg/main/dist/pages/hafs-kfqc/$padded.svg"
+                )
+                for (urlStr in fallbackUrls) {
+                    try {
+                        val conn = URL(urlStr).openConnection() as HttpURLConnection
+                        conn.connectTimeout = 8000
+                        conn.readTimeout = 12000
+                        conn.instanceFollowRedirects = true
+                        if (conn.responseCode == 200) {
+                            val text = conn.inputStream.bufferedReader().use { it.readText() }
+                            if (text.contains("<svg")) {
+                                cacheFile.writeText(text)
+                                pageSvgCache.put(safePage, text)
+                                return@withContext text
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+                return@withContext null
+            }
+
+            // 2. Gabungkan poligon ayat (<path class="ayahPolygon">) untuk interaksi tap/bottom sheet jika belum ada
+            if (!downloadedSvg.contains("ayahPolygon")) {
+                try {
+                    val polyUrl = URL("https://cdn.quran.ws/svg/pages/v1.1.1/hafs-kfqc/$padded.svg")
+                    val polyConn = polyUrl.openConnection() as HttpURLConnection
+                    polyConn.connectTimeout = 5000
+                    polyConn.readTimeout = 8000
+                    polyConn.instanceFollowRedirects = true
+                    if (polyConn.responseCode == 200) {
+                        val v1Text = polyConn.inputStream.bufferedReader().use { it.readText() }
+                        val polyRegex = Regex("""<path class="ayahPolygon"[^>]+>""")
+                        val polys = polyRegex.findAll(v1Text).map { it.value }.joinToString("\n")
+                        if (polys.isNotBlank()) {
+                            downloadedSvg = downloadedSvg.replace("</svg>", "$polys\n</svg>")
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+
+            cacheFile.writeText(downloadedSvg)
+            pageSvgCache.put(safePage, downloadedSvg)
+            downloadedSvg
+        }
+    }
+
+    /**
+     * Mengambil dan mem-parsing aturan warna tajwid resmi Tajweed V4 dari API Quran.com
+     * untuk halaman mushaf aktif, lalu dikonversi menjadi aturan CSS yang disuntikkan ke dokumen SVG.
+     */
+    suspend fun getMushafPageTajweedCss(context: Context, pageNumber: Int, isDark: Boolean): String {
+        val safePage = pageNumber.coerceIn(1, 604)
+        val cacheKey = "$safePage:$isDark"
+        pageTajweedCssCache.get(cacheKey)?.let { return it }
+
+        return withContext(Dispatchers.IO) {
+            val padded = String.format(Locale.US, "%03d", safePage)
+            val dir = File(context.cacheDir, "mushaf_tajweed_css")
+            if (!dir.exists()) dir.mkdirs()
+            val cacheFile = File(dir, "page_${padded}_${if (isDark) "dark" else "light"}.css")
+
+            if (cacheFile.exists() && cacheFile.length() > 20) {
+                try {
+                    val css = cacheFile.readText()
+                    if (css.isNotBlank()) {
+                        pageTajweedCssCache.put(cacheKey, css)
+                        return@withContext css
+                    }
+                } catch (_: Exception) {}
+            }
+
+            try {
+                val url = URL("https://api.quran.com/api/v4/quran/verses/uthmani_tajweed?page_number=$safePage")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 10000
+                conn.instanceFollowRedirects = true
+                if (conn.responseCode == 200) {
+                    val jsonStr = conn.inputStream.bufferedReader().use { it.readText() }
+                    val jsonObj = JSONObject(jsonStr)
+                    val versesArr = jsonObj.optJSONArray("verses")
+                    if (versesArr != null && versesArr.length() > 0) {
+                        val list = mutableListOf<Pair<String, String>>()
+                        for (i in 0 until versesArr.length()) {
+                            val vObj = versesArr.getJSONObject(i)
+                            val vKey = vObj.optString("verse_key")
+                            val tajText = vObj.optString("text_uthmani_tajweed")
+                            if (vKey.isNotBlank() && tajText.isNotBlank()) {
+                                list.add(vKey to tajText)
+                            }
+                        }
+                        val css = TajweedHelper.generateTajweedCssForPage(list, isDark)
+                        if (css.isNotBlank()) {
+                            cacheFile.writeText(css)
+                            pageTajweedCssCache.put(cacheKey, css)
+                            return@withContext css
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+
+            ""
+        }
+    }
+
+    fun preloadAdjacentSvgs(context: Context, currentPage: Int) {
+        val next = (currentPage + 1).coerceAtMost(604)
+        val prev = (currentPage - 1).coerceAtLeast(1)
+        CoroutineScope(Dispatchers.IO).launch {
+            if (next != currentPage && pageSvgCache.get(next) == null) {
+                getMushafPageSvg(context, next)
+            }
+            if (prev != currentPage && pageSvgCache.get(prev) == null) {
+                getMushafPageSvg(context, prev)
+            }
+        }
+    }
+
     private val mushafPageCache = mutableMapOf<Int, MushafPageData>()
+    private val crossPageWordBuffer = mutableMapOf<Int, MutableMap<Int, MutableList<MushafWord>>>()
+
+    private fun extractWordsFromVersesJson(
+        jsonStr: String,
+        targetPage: Int,
+        wordsByLine: MutableMap<Int, MutableList<MushafWord>>,
+        surahNumbersOnPage: MutableSet<Int>,
+        verseKeysOnPage: MutableList<String>
+    ) {
+        try {
+            val json = JSONObject(jsonStr)
+            val versesArray = json.getJSONArray("verses")
+            for (i in 0 until versesArray.length()) {
+                val vObj = versesArray.getJSONObject(i)
+                val vKey = vObj.getString("verse_key")
+                val parts = vKey.split(":")
+                val sNum = parts.getOrNull(0)?.toIntOrNull() ?: 1
+                val aNum = parts.getOrNull(1)?.toIntOrNull() ?: 1
+
+                val wordsArr = vObj.getJSONArray("words")
+                var verseBelongsToTargetPage = false
+                for (w in 0 until wordsArr.length()) {
+                    val wObj = wordsArr.getJSONObject(w)
+                    val wordPage = wObj.optInt("page_number", targetPage)
+                    val line = wObj.optInt("line_number", 1)
+                    val textUth = wObj.optString("text_uthmani", "")
+                    val textTaj = if (wObj.has("text_uthmani_tajweed") && !wObj.isNull("text_uthmani_tajweed")) {
+                        wObj.getString("text_uthmani_tajweed")
+                    } else {
+                        textUth
+                    }
+                    val codeV2 = wObj.optString("code_v2", "")
+
+                    val word = MushafWord(
+                        id = wObj.optInt("id", 0),
+                        position = wObj.optInt("position", 0),
+                        lineNumber = line,
+                        charTypeName = wObj.optString("char_type_name", "word"),
+                        textUthmani = textUth,
+                        textUthmaniTajweed = textTaj,
+                        codeV2 = codeV2,
+                        verseKey = vKey,
+                        surahNumber = sNum,
+                        verseNumber = aNum
+                    )
+
+                    if (wordPage == targetPage) {
+                        wordsByLine.getOrPut(line) { mutableListOf() }.add(word)
+                        verseBelongsToTargetPage = true
+                    } else {
+                        crossPageWordBuffer.getOrPut(wordPage) { mutableMapOf() }
+                            .getOrPut(line) { mutableListOf() }
+                            .add(word)
+                    }
+                }
+                if (verseBelongsToTargetPage) {
+                    surahNumbersOnPage.add(sNum)
+                    if (!verseKeysOnPage.contains(vKey)) {
+                        verseKeysOnPage.add(vKey)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun fetchOrReadPageJson(page: Int, context: Context?): String? {
+        val safePage = page.coerceIn(1, 604)
+        val cacheFile = if (context != null) {
+            val dir = File(context.cacheDir, "mushaf_v2_json")
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, "page_${safePage}_qcf_v4_tajweed.json")
+        } else null
+
+        if (cacheFile != null && cacheFile.exists() && cacheFile.length() > 500) {
+            try {
+                return cacheFile.readText()
+            } catch (_: Exception) {}
+        }
+
+        try {
+            val url = URL("https://api.quran.com/api/v4/verses/by_page/$safePage?words=true&mushaf=19&per_page=50&word_fields=line_number,text_uthmani,text_uthmani_tajweed,code_v2,page_number")
+            val connection = url.openConnection() as HttpURLConnection
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 8000
+            connection.readTimeout = 8000
+
+            if (connection.responseCode == 200) {
+                val responseStr = connection.inputStream.bufferedReader().use { it.readText() }
+                try {
+                    cacheFile?.writeText(responseStr)
+                } catch (_: Exception) {}
+                return responseStr
+            }
+        } catch (_: Exception) {}
+        return null
+    }
 
     /**
      * Retrieve standard 15-lines Mushaf page layout with exact words and line numbers (1-604)
+     * using official Quran.com API v4 (Mushaf Al Madinah V2, Tajweed Berwarna & Uthmani Polos).
      */
     suspend fun getMushafPage(pageNumber: Int, context: Context? = null): MushafPageData? {
         val safePage = pageNumber.coerceIn(1, 604)
@@ -442,71 +1080,54 @@ object QuranRepository {
 
         return withContext(Dispatchers.IO) {
             try {
-                var responseStr: String? = null
+                val wordsByLine = mutableMapOf<Int, MutableList<MushafWord>>()
+                val surahNumbersOnPage = mutableSetOf<Int>()
+                val verseKeysOnPage = mutableListOf<String>()
 
-                val cacheFile = if (context != null) {
-                    val dir = File(context.cacheDir, "mushaf_json")
-                    if (!dir.exists()) dir.mkdirs()
-                    File(dir, "page_${safePage}.json")
-                } else null
-
-                if (cacheFile != null && cacheFile.exists() && cacheFile.length() > 500) {
-                    try {
-                        responseStr = cacheFile.readText()
-                    } catch (_: Exception) {}
-                }
-
-                if (responseStr == null) {
-                    val url = URL("https://api.quran.com/api/v4/verses/by_page/$safePage?words=true&word_fields=line_number,text_uthmani")
-                    val connection = url.openConnection() as HttpURLConnection
-                    connection.requestMethod = "GET"
-                    connection.connectTimeout = 8000
-                    connection.readTimeout = 8000
-
-                    if (connection.responseCode == 200) {
-                        responseStr = connection.inputStream.bufferedReader().use { it.readText() }
-                        try {
-                            cacheFile?.writeText(responseStr)
-                        } catch (_: Exception) {}
+                // 1. Tambahkan kata yang sudah tersimpan di buffer antar-halaman
+                crossPageWordBuffer[safePage]?.let { bufferedMap ->
+                    for ((line, wordList) in bufferedMap) {
+                        wordsByLine.getOrPut(line) { mutableListOf() }.addAll(wordList)
+                        wordList.forEach { w ->
+                            surahNumbersOnPage.add(w.surahNumber)
+                            if (!verseKeysOnPage.contains(w.verseKey)) {
+                                verseKeysOnPage.add(w.verseKey)
+                            }
+                        }
                     }
                 }
+
+                // 2. Ambil data halaman aktif
+                val responseStr = fetchOrReadPageJson(safePage, context)
 
                 if (responseStr != null) {
                     val json = JSONObject(responseStr)
                     val versesArray = json.getJSONArray("verses")
+                    val firstVerseObj = if (versesArray.length() > 0) versesArray.getJSONObject(0) else null
+                    val hizbNumber = firstVerseObj?.optInt("hizb_number", 1) ?: 1
 
-                    val wordsByLine = mutableMapOf<Int, MutableList<MushafWord>>()
-                    val surahNumbersOnPage = mutableSetOf<Int>()
-                    val verseKeysOnPage = mutableListOf<String>()
+                    extractWordsFromVersesJson(responseStr, safePage, wordsByLine, surahNumbersOnPage, verseKeysOnPage)
 
-                    for (i in 0 until versesArray.length()) {
-                        val vObj = versesArray.getJSONObject(i)
-                        val vKey = vObj.getString("verse_key")
-                        if (!verseKeysOnPage.contains(vKey)) {
-                            verseKeysOnPage.add(vKey)
+                    // 3. Jika baris 1 kosong dan bukan halaman pembuka 1-2, periksa halaman sebelumnya untuk ayat bersambung
+                    if (safePage > 2 && !wordsByLine.containsKey(1)) {
+                        val prevJson = fetchOrReadPageJson(safePage - 1, context)
+                        if (prevJson != null) {
+                            extractWordsFromVersesJson(prevJson, safePage, wordsByLine, surahNumbersOnPage, verseKeysOnPage)
                         }
-                        val parts = vKey.split(":")
-                        val sNum = parts[0].toIntOrNull() ?: 1
-                        val aNum = parts[1].toIntOrNull() ?: 1
+                    }
 
-                        surahNumbersOnPage.add(sNum)
-
-                        val wordsArr = vObj.getJSONArray("words")
-                        for (w in 0 until wordsArr.length()) {
-                            val wObj = wordsArr.getJSONObject(w)
-                            val line = wObj.getInt("line_number")
-                            val word = MushafWord(
-                                id = wObj.getInt("id"),
-                                position = wObj.getInt("position"),
-                                lineNumber = line,
-                                charTypeName = wObj.getString("char_type_name"),
-                                textUthmani = wObj.getString("text_uthmani"),
-                                verseKey = vKey,
-                                surahNumber = sNum,
-                                verseNumber = aNum
-                            )
-                            wordsByLine.getOrPut(line) { mutableListOf() }.add(word)
+                    // 4. Jika baris 15 kosong dan bukan halaman terakhir 604, periksa halaman setelahnya
+                    if (safePage < 604 && !wordsByLine.containsKey(15)) {
+                        val nextJson = fetchOrReadPageJson(safePage + 1, context)
+                        if (nextJson != null) {
+                            extractWordsFromVersesJson(nextJson, safePage, wordsByLine, surahNumbersOnPage, verseKeysOnPage)
                         }
+                    }
+
+                    // Pastikan kata dalam setiap baris tidak duplikat dan berurutan sesuai posisi
+                    for ((lineNum, list) in wordsByLine) {
+                        val distinctWords = list.distinctBy { it.id }.sortedBy { it.position }
+                        wordsByLine[lineNum] = distinctWords.toMutableList()
                     }
 
                     val primarySurah = surahNumbersOnPage.firstOrNull() ?: getSurahNumberForPage(safePage)
@@ -547,7 +1168,9 @@ object QuranRepository {
                                                 isSurahHeader = true,
                                                 surahNumber = sInfo.number,
                                                 surahNameArabic = sInfo.arabicName,
-                                                surahNameLatin = sInfo.name
+                                                surahNameLatin = sInfo.name,
+                                                revelation = sInfo.revelation,
+                                                totalAyat = sInfo.totalAyat
                                             )
                                         )
                                     } else if (diff == 1) {
@@ -559,7 +1182,9 @@ object QuranRepository {
                                                     isSurahHeader = true,
                                                     surahNumber = sInfo.number,
                                                     surahNameArabic = sInfo.arabicName,
-                                                    surahNameLatin = sInfo.name
+                                                    surahNameLatin = sInfo.name,
+                                                    revelation = sInfo.revelation,
+                                                    totalAyat = sInfo.totalAyat
                                                 )
                                             )
                                         } else {
@@ -611,6 +1236,7 @@ object QuranRepository {
                     val pageData = MushafPageData(
                         pageNumber = safePage,
                         juzNumber = getJuzForPage(safePage),
+                        hizbNumber = hizbNumber,
                         mainSurahName = surahMeta.name,
                         mainSurahNumber = surahMeta.number,
                         lines = lines,
@@ -625,123 +1251,8 @@ object QuranRepository {
         }
     }
 
-    private val pageBitmapCache = android.util.LruCache<String, Bitmap>(32)
-    private var hasCleanedLegacyCache = false
-
-    private fun cleanLegacyCache(context: Context) {
-        if (hasCleanedLegacyCache) return
-        hasCleanedLegacyCache = true
-        try {
-            val tajweedDir = File(context.cacheDir, "mushaf_tajweed_pages")
-            if (tajweedDir.exists()) {
-                tajweedDir.listFiles { _, name -> name.endsWith(".png") }?.forEach { it.delete() }
-            }
-            val standardDir = File(context.cacheDir, "mushaf_standard_pages")
-            if (standardDir.exists()) {
-                standardDir.listFiles { _, name -> name.endsWith(".png") }?.forEach { it.delete() }
-            }
-        } catch (_: Exception) {}
-    }
-
-    /**
-     * Synchronously retrieve bitmap from in-memory cache or local disk cache without network delay.
-     * Ensures instant page rendering during swiping.
-     */
-    fun getCachedBitmapSync(context: Context, pageNumber: Int, isTajweed: Boolean = true): Bitmap? {
-        cleanLegacyCache(context)
-        val safePage = pageNumber.coerceIn(1, 604)
-        val cacheKey = if (isTajweed) "tajweed_$safePage" else "standard_$safePage"
-        pageBitmapCache.get(cacheKey)?.let { return it }
-
-        val padded = String.format(Locale.US, "%03d", safePage)
-        val dirName = if (isTajweed) "mushaf_tajweed_pages" else "mushaf_standard_pages"
-        val fileName = if (isTajweed) "tajweed_page$padded.jpg" else "standard_page$padded.jpg"
-        val cacheFile = File(File(context.cacheDir, dirName), fileName)
-        if (cacheFile.exists() && cacheFile.length() > 5000) {
-            try {
-                val bmp = BitmapFactory.decodeFile(cacheFile.absolutePath)
-                if (bmp != null) {
-                    pageBitmapCache.put(cacheKey, bmp)
-                    return bmp
-                }
-            } catch (_: Exception) {}
-        }
-        return null
-    }
-
-    /**
-     * Load official high-resolution 15-line Mushaf Madinah page image (KFGQPC HAFS Uthmanic standard)
-     * Supports both Tajweed Berwarna (isTajweed = true, 15 Baris Utsmani Tajweed HD) and Mushaf Biasa / Standar (isTajweed = false, KFGQPC Hafs Wasat)
-     * Automatically caches downloaded images to context.cacheDir/mushaf_tajweed_pages/ or mushaf_standard_pages/
-     */
-    suspend fun getMushafPageBitmap(context: Context, pageNumber: Int, isTajweed: Boolean = true): Bitmap? {
-        cleanLegacyCache(context)
-        val safePage = pageNumber.coerceIn(1, 604)
-        val cacheKey = if (isTajweed) "tajweed_$safePage" else "standard_$safePage"
-        pageBitmapCache.get(cacheKey)?.let { return it }
-
-        return withContext(Dispatchers.IO) {
-            val padded = String.format(Locale.US, "%03d", safePage)
-            val dirName = if (isTajweed) "mushaf_tajweed_pages" else "mushaf_standard_pages"
-            val fileName = if (isTajweed) "tajweed_page$padded.jpg" else "standard_page$padded.jpg"
-            val dir = File(context.cacheDir, dirName)
-            if (!dir.exists()) dir.mkdirs()
-            val cacheFile = File(dir, fileName)
-
-            // 1. Try reading from disk cache
-            if (cacheFile.exists() && cacheFile.length() > 5000) {
-                try {
-                    val bmp = BitmapFactory.decodeFile(cacheFile.absolutePath)
-                    if (bmp != null) {
-                        pageBitmapCache.put(cacheKey, bmp)
-                        return@withContext bmp
-                    }
-                } catch (_: Exception) {}
-            }
-
-            // 2. Fetch from high-speed official CDN (15-line Hafs Uthmanic)
-            val urls = if (isTajweed) {
-                listOf(
-                    "https://cdn.jsdelivr.net/gh/jahedev/tajweed-quran-pages@master/hafs/tajweed-$padded.jpg",
-                    "https://fastly.jsdelivr.net/gh/jahedev/tajweed-quran-pages@master/hafs/tajweed-$padded.jpg",
-                    "https://raw.githubusercontent.com/jahedev/tajweed-quran-pages/master/hafs/tajweed-$padded.jpg"
-                )
-            } else {
-                listOf(
-                    "https://cdn.jsdelivr.net/gh/QuranHub/quran-pages-images@main/kfgqpc/hafs-wasat/$safePage.jpg",
-                    "https://fastly.jsdelivr.net/gh/QuranHub/quran-pages-images@main/kfgqpc/hafs-wasat/$safePage.jpg",
-                    "https://raw.githubusercontent.com/QuranHub/quran-pages-images/main/kfgqpc/hafs-wasat/$safePage.jpg"
-                )
-            }
-
-            for (urlStr in urls) {
-                try {
-                    val url = URL(urlStr)
-                    val conn = url.openConnection() as HttpURLConnection
-                    conn.setRequestProperty("User-Agent", "Mozilla/5.0 (compatible; DoaHarianMuslimin/1.30)")
-                    conn.connectTimeout = 8000
-                    conn.readTimeout = 12000
-                    conn.instanceFollowRedirects = true
-                    if (conn.responseCode == 200) {
-                        conn.inputStream.use { input ->
-                            cacheFile.outputStream().use { output ->
-                                input.copyTo(output)
-                            }
-                        }
-                        val bmp = BitmapFactory.decodeFile(cacheFile.absolutePath)
-                        if (bmp != null) {
-                            pageBitmapCache.put(cacheKey, bmp)
-                            return@withContext bmp
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-            null
-        }
-    }
-
-    /**
-     * Asynchronously pre-fetch adjacent pages in the background for instant swiping
+        /**
+     * Asynchronously pre-fetch adjacent pages (data + font) from Quran.com API for instant swiping
      */
     fun preloadMushafAdjacentPages(context: Context, currentPage: Int, isTajweed: Boolean = true) {
         val targets = listOf(
@@ -750,33 +1261,29 @@ object QuranRepository {
             (currentPage - 1).coerceAtLeast(1)
         ).distinct().filter { it != currentPage }
 
+        // Prefetch official QCF fonts for adjacent pages
+        QcfFontManager.prefetchAdjacentFonts(context, currentPage, isTajweed)
+        preloadAdjacentSvgs(context, currentPage)
+
         CoroutineScope(Dispatchers.IO).launch {
             for (target in targets) {
-                val cacheKey = if (isTajweed) "tajweed_$target" else "standard_$target"
-                if (pageBitmapCache.get(cacheKey) == null) {
-                    getMushafPageBitmap(context, target, isTajweed)
-                }
                 getMushafPage(target, context)
             }
         }
     }
 
     fun isPageCached(context: Context, pageNumber: Int, isTajweed: Boolean = true): Boolean {
-        val padded = String.format(Locale.US, "%03d", pageNumber.coerceIn(1, 604))
-        val dirName = if (isTajweed) "mushaf_tajweed_pages" else "mushaf_standard_pages"
-        val fileName = if (isTajweed) "tajweed_page$padded.jpg" else "standard_page$padded.jpg"
-        val dir = File(context.cacheDir, dirName)
-        val cacheFile = File(dir, fileName)
-        return cacheFile.exists() && cacheFile.length() > 5000
+        val safePage = pageNumber.coerceIn(1, 604)
+        val dir = File(context.cacheDir, "mushaf_v2_json")
+        val cacheFile = File(dir, "page_${safePage}_v2.json")
+        return cacheFile.exists() && cacheFile.length() > 500
     }
 
     fun countCachedPages(context: Context, isTajweed: Boolean = true): Int {
-        val dirName = if (isTajweed) "mushaf_tajweed_pages" else "mushaf_standard_pages"
-        val prefix = if (isTajweed) "tajweed_page" else "standard_page"
-        val dir = File(context.cacheDir, dirName)
+        val dir = File(context.cacheDir, "mushaf_v2_json")
         if (!dir.exists() || !dir.isDirectory) return 0
-        val files = dir.listFiles { _, name -> name.startsWith(prefix) && name.endsWith(".jpg") }
-        return files?.count { it.length() > 5000 } ?: 0
+        val files = dir.listFiles { _, name -> name.startsWith("page_") && name.endsWith("_v2.json") }
+        return files?.count { it.length() > 500 } ?: 0
     }
 
     suspend fun downloadAllMushafPages(
@@ -789,14 +1296,10 @@ object QuranRepository {
         onProgress(currentCount, total)
 
         for (page in 1..total) {
-            if (!isPageCached(context, page, isTajweed)) {
-                getMushafPageBitmap(context, page, isTajweed)
-                try {
-                    getMushafPage(page, context)
-                } catch (_: Exception) {}
-                currentCount = countCachedPages(context, isTajweed)
-                onProgress(currentCount, total)
-            }
+            getMushafPage(page, context)
+            QcfFontManager.getOrDownloadFont(context, page, isTajweed)
+            currentCount = countCachedPages(context, isTajweed)
+            onProgress(currentCount, total)
         }
     }
 }

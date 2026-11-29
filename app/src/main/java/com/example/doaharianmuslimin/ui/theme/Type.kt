@@ -13,12 +13,18 @@ import com.example.doaharianmuslimin.data.model.ArabicFontStyle
 
 // 1. Font Rasm Utsmani (Khat Naskhi khas Madinah)
 val RasmUtsmaniFontFamily = FontFamily(
-    Font(R.font.uthmanic, FontWeight.Normal)
+    Font(R.font.uthmanic, FontWeight.Normal),
+    Font(R.font.uthmanic, FontWeight.Medium),
+    Font(R.font.uthmanic, FontWeight.SemiBold),
+    Font(R.font.uthmanic, FontWeight.Bold)
 )
 
-// 2. Font KFGQPC Uthman Taha Naskh (Mushaf Madinah V2)
+// 2. Font KFGQPC Uthman Taha Naskh (Mushaf Madinah V2 / QPC Hafs Asli)
 val KfgqpcFontFamily = FontFamily(
-    Font(R.font.kfgqpc_hafs, FontWeight.Normal)
+    Font(R.font.kfgqpc_hafs, FontWeight.Normal),
+    Font(R.font.kfgqpc_hafs, FontWeight.Medium),
+    Font(R.font.kfgqpc_hafs, FontWeight.SemiBold),
+    Font(R.font.kfgqpc_hafs, FontWeight.Bold)
 )
 
 // 3. Font Isep Misbah (LPMQ Kemenag RI Standar Indonesia)

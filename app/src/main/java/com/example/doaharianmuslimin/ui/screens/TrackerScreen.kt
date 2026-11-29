@@ -1340,8 +1340,8 @@ private fun KalenderIslamTabContent(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(18.dp)) {
-                // Header Days: SEN, SEL, RAB, KAM, JUM, SAB, MIN
-                val weekDays = listOf("SEN", "SEL", "RAB", "KAM", "JUM", "SAB", "MIN")
+                // Header Days: AHD, SEN, SEL, RAB, KAM, JUM, SAB
+                val weekDays = listOf("AHD", "SEN", "SEL", "RAB", "KAM", "JUM", "SAB")
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     weekDays.forEach { d ->
                         Text(
@@ -1359,7 +1359,7 @@ private fun KalenderIslamTabContent(
 
                 // Calendar Dates (Simulated month matching screenshot with Ayyamul Bidh on 13, 14, 15 & Hari Besar)
                 val daysInMonth = 30
-                val startDayOffset = 3 // starts on Thursday
+                val startDayOffset = 4 // starts on Thursday (Kamis)
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     var dayNum = 1

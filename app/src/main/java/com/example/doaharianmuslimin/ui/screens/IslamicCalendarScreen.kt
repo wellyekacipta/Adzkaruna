@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.doaharianmuslimin.ui.theme.topAppBarColor
 import androidx.compose.ui.unit.sp
 import com.example.doaharianmuslimin.data.IslamicDateHelper
 import com.example.doaharianmuslimin.data.PreferencesManager
@@ -104,7 +105,7 @@ fun IslamicCalendarScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary
+                    containerColor = MaterialTheme.colorScheme.topAppBarColor
                 )
             )
         }
@@ -169,7 +170,7 @@ fun IslamicCalendarScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    val weekDays = listOf("SEN", "SEL", "RAB", "KAM", "JUM", "SAB", "MIN")
+                    val weekDays = listOf("AHD", "SEN", "SEL", "RAB", "KAM", "JUM", "SAB")
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         weekDays.forEach { d ->
                             Text(
@@ -186,7 +187,7 @@ fun IslamicCalendarScreen(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     val daysInMonth = if (currentMonthIdx == 1) 29 else 30
-                    val startDayOffset = (currentMonthIdx * 2 + 3) % 7
+                    val startDayOffset = (currentMonthIdx * 2 + 4) % 7
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         var dayNum = 1

@@ -12,6 +12,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import com.example.doaharianmuslimin.data.AppThemeMode
@@ -22,6 +23,10 @@ import com.example.doaharianmuslimin.ui.screens.SplashScreen
 import com.example.doaharianmuslimin.ui.theme.DoaHarianMusliminTheme
 
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        var hasShownSplashInSession = false
+    }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -47,24 +52,25 @@ class MainActivity : ComponentActivity() {
         setContent {
             val prefs = remember { PreferencesManager(this@MainActivity) }
             var themeMode by remember { mutableStateOf(prefs.getThemeMode()) }
-            var showSplash by remember { mutableStateOf(true) }
+            var showSplash by rememberSaveable { mutableStateOf(!hasShownSplashInSession) }
 
             DoaHarianMusliminTheme(themeMode = themeMode) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    Crossfade(targetState = showSplash, label = "splashTransition") { isSplash ->
-                        if (isSplash) {
-                            SplashScreen(
-                                onSplashFinished = { showSplash = false }
-                            )
-                        } else {
-                            HomeScreen(
-                                currentThemeMode = themeMode,
-                                onThemeModeChange = { newMode ->
-                                    themeMode = newMode
-                                    prefs.setThemeMode(newMode)
-                                }
-                            )
-                        }
+                    if (showSplash) {
+                        SplashScreen(
+                            onSplashFinished = {
+                                hasShownSplashInSession = true
+                                showSplash = false
+                            }
+                        )
+                    } else {
+                        HomeScreen(
+                            currentThemeMode = themeMode,
+                            onThemeModeChange = { newMode ->
+                                themeMode = newMode
+                                prefs.setThemeMode(newMode)
+                            }
+                        )
                     }
                 }
             }

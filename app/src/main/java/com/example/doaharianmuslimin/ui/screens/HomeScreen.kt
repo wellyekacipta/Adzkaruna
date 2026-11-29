@@ -46,12 +46,18 @@ import com.example.doaharianmuslimin.data.AppThemeMode
 import com.example.doaharianmuslimin.data.DoaRepository
 import com.example.doaharianmuslimin.data.PreferencesManager
 import com.example.doaharianmuslimin.data.QuoteRepository
+import com.example.doaharianmuslimin.data.TrackerRepository
 import com.example.doaharianmuslimin.data.model.QuoteItem
 import com.example.doaharianmuslimin.data.model.ArabicFontStyle
 import com.example.doaharianmuslimin.data.model.Doa
 import com.example.doaharianmuslimin.ui.components.*
 import com.example.doaharianmuslimin.ui.theme.AccentGold
 import com.example.doaharianmuslimin.ui.theme.PrimaryToscaDark
+import com.example.doaharianmuslimin.ui.theme.DarkSkyA
+import com.example.doaharianmuslimin.ui.theme.DarkSkyB
+import com.example.doaharianmuslimin.ui.theme.DarkSkyC
+import com.example.doaharianmuslimin.ui.theme.DarkSurfaceCard
+import com.example.doaharianmuslimin.ui.theme.CardBorderDark
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.example.doaharianmuslimin.data.IslamicDateHelper
 import com.example.doaharianmuslimin.data.PrayerTimesRepository
@@ -100,6 +106,7 @@ fun HomeScreen(
     val isSystemDark = isSystemInDarkTheme()
     val isDark = currentThemeMode == AppThemeMode.DARK || (currentThemeMode == AppThemeMode.SYSTEM && isSystemDark)
     val prefs = remember { PreferencesManager(context) }
+    val trackerRepository = remember { TrackerRepository(context) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
@@ -195,6 +202,7 @@ fun HomeScreen(
 
     var selectedDoaForDetail by remember { mutableStateOf<Doa?>(null) }
     var isQuranImmersive by remember { mutableStateOf(false) }
+    var isQuranReadingMode by remember { mutableStateOf(false) }
     var quranTargetPage by remember { mutableStateOf<Int?>(null) }
     var showExitConfirmationDialog by remember { mutableStateOf(false) }
     var showConfirmClearDoaDialog by remember { mutableStateOf(false) }
@@ -503,7 +511,10 @@ fun HomeScreen(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            if ((!isQuranImmersive || currentNavTab != BottomNavTab.QURAN) && currentNavTab != BottomNavTab.MUROTAL && currentNavTab != BottomNavTab.TRACKER) {
+            val shouldHideTopBar = (currentNavTab == BottomNavTab.QURAN && (isQuranReadingMode || isQuranImmersive)) ||
+                                   currentNavTab == BottomNavTab.MUROTAL ||
+                                   currentNavTab == BottomNavTab.TRACKER
+            if (!shouldHideTopBar) {
                 TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -595,6 +606,8 @@ fun HomeScreen(
             PaddingValues(0.dp)
         } else if (currentNavTab == BottomNavTab.TRACKER) {
             PaddingValues(bottom = innerPadding.calculateBottomPadding())
+        } else if (currentNavTab == BottomNavTab.QURAN && isQuranReadingMode) {
+            PaddingValues(bottom = innerPadding.calculateBottomPadding())
         } else {
             innerPadding
         }
@@ -613,6 +626,9 @@ fun HomeScreen(
                         },
                         onImmersiveModeChanged = { immersive ->
                             isQuranImmersive = immersive
+                        },
+                        onReadingModeChanged = { isReading ->
+                            isQuranReadingMode = isReading
                         }
                     )
                 }
@@ -794,10 +810,15 @@ fun HomeScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Assalamu'alaikum, $userName",
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        lineHeight = 18.sp,
+                                        text = androidx.compose.ui.text.buildAnnotatedString {
+                                            append("Assalamu'alaikum, ")
+                                            pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp))
+                                            append(userName)
+                                            pop()
+                                        },
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        lineHeight = 17.sp,
                                         color = MaterialTheme.colorScheme.onBackground
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
@@ -805,14 +826,14 @@ fun HomeScreen(
                                         imageVector = Icons.Default.Verified,
                                         contentDescription = "Terverifikasi",
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(1.dp))
                                 Text(
                                     text = "$todayMasehi · $todayHijri ›",
-                                    fontSize = 9.5.sp,
-                                    lineHeight = 13.sp,
+                                    fontSize = 8.5.sp,
+                                    lineHeight = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -847,7 +868,7 @@ fun HomeScreen(
                                         .background(
                                             Brush.verticalGradient(
                                                 colors = if (isDark) {
-                                                    listOf(PrimaryToscaDark, PrimaryToscaDark)
+                                                    listOf(DarkSkyA, DarkSkyB, DarkSkyC)
                                                 } else {
                                                     listOf(
                                                         MaterialTheme.colorScheme.primary,
@@ -856,9 +877,12 @@ fun HomeScreen(
                                                 }
                                             )
                                         )
-                                        .padding(20.dp)
                                 ) {
-                                    Column {
+                                    if (isDark) {
+                                        DarkPrayerCardStarfield(modifier = Modifier.matchParentSize())
+                                    }
+
+                                    Column(modifier = Modifier.padding(20.dp)) {
                                         // Clickable upper part to open PrayerTimesScreen
                                         Row(
                                             modifier = Modifier
@@ -869,7 +893,7 @@ fun HomeScreen(
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = "SALAT BERIKUTNYA",
+                                                    text = "SHOLAT BERIKUTNYA",
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = Color.White.copy(alpha = 0.85f),
@@ -999,8 +1023,9 @@ fun HomeScreen(
                             // Tulisan Menu dibawah kotak hitungan mundur sholat
                             Text(
                                 text = "Menu",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.2.sp,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 0.dp)
                             )
@@ -1045,13 +1070,13 @@ fun HomeScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
                                                 Column {
                                                     Text(
                                                         text = "Tilawah Terakhir",
                                                         fontWeight = FontWeight.Bold,
-                                                        fontSize = 13.5.sp,
+                                                        fontSize = 12.sp,
                                                         color = MaterialTheme.colorScheme.primary
                                                     )
                                                     val latestTimestamp = maxOf(quranHist?.timestamp ?: 0L, doaHist?.timestamp ?: 0L)
@@ -1062,18 +1087,18 @@ fun HomeScreen(
                                                     }
                                                     Text(
                                                         text = formattedDateTime,
-                                                        fontSize = 11.sp,
+                                                        fontSize = 9.5.sp,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                             }
                                         }
 
-                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Spacer(modifier = Modifier.height(8.dp))
 
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             if (quranHist != null) {
                                                 Surface(
@@ -1087,17 +1112,17 @@ fun HomeScreen(
                                                     color = MaterialTheme.colorScheme.surface,
                                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                                                 ) {
-                                                    Column(modifier = Modifier.padding(10.dp)) {
-                                                        Text("Al-Qur'an", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                                    Column(modifier = Modifier.padding(8.dp)) {
+                                                        Text("Al-Qur'an", fontSize = 9.5.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                                         Spacer(modifier = Modifier.height(2.dp))
                                                         Text(
                                                             quranHist.surahName,
                                                             fontWeight = FontWeight.Bold,
-                                                            fontSize = 12.sp,
+                                                            fontSize = 11.5.sp,
                                                             maxLines = 1,
                                                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                                         )
-                                                        Text("Hal. ${quranHist.pageNumber} ›", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.primary)
+                                                        Text("Hal. ${quranHist.pageNumber} ›", fontSize = 9.5.sp, color = MaterialTheme.colorScheme.primary)
                                                     }
                                                 }
                                             }
@@ -1115,24 +1140,37 @@ fun HomeScreen(
                                                     color = MaterialTheme.colorScheme.surface,
                                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                                                 ) {
-                                                    Column(modifier = Modifier.padding(10.dp)) {
-                                                        Text("Doa Harian", fontSize = 10.5.sp, color = AccentGold, fontWeight = FontWeight.Bold)
+                                                    Column(modifier = Modifier.padding(8.dp)) {
+                                                        Text("Doa Harian", fontSize = 9.5.sp, color = AccentGold, fontWeight = FontWeight.Bold)
                                                         Spacer(modifier = Modifier.height(2.dp))
                                                         Text(
                                                             doaHist.title,
                                                             fontWeight = FontWeight.Bold,
-                                                            fontSize = 12.sp,
+                                                            fontSize = 11.5.sp,
                                                             maxLines = 1,
                                                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                                         )
-                                                        Text("Buka Doa ›", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.primary)
+                                                        Text("Buka Doa ›", fontSize = 9.5.sp, color = MaterialTheme.colorScheme.primary)
                                                     }
                                                 }
                                             }
                                         }
                                     }
                                 }
+                                Spacer(modifier = Modifier.height(14.dp))
                             }
+
+                            // Fitur Tracker Dzikir Mingguan: "Pekan ini" (Pagi & Petang) - Tepat di bawah Card Tilawah Terakhir
+                            WeeklyDzikirTrackerCard(
+                                trackerRepository = trackerRepository,
+                                isDark = isDark,
+                                onDataChanged = {
+                                    historyRefreshKey++
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Spacer(modifier = Modifier.height(14.dp))
 
                             // 4. Baris 2 Kartu Tracker & Statistik (Streak Ungu & XP Kuning, Compact)
                             val todayStat = remember(historyRefreshKey, quranWeeklyStats) {
@@ -1239,18 +1277,20 @@ fun HomeScreen(
                                         Card(
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .height(150.dp)
                                                 .clip(RoundedCornerShape(20.dp))
                                                 .clickable { activeSubScreen = ActiveSubScreen.SAVED_QUOTES },
                                             shape = RoundedCornerShape(20.dp),
                                             colors = CardDefaults.cardColors(
-                                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                containerColor = if (isDark) DarkSurfaceCard else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                                             ),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                                            border = BorderStroke(1.dp, if (isDark) CardBorderDark else MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
                                         ) {
                                             Column(
                                                 modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(14.dp)
+                                                    .fillMaxSize()
+                                                    .padding(14.dp),
+                                                verticalArrangement = Arrangement.SpaceBetween
                                             ) {
                                                 // Header: KUTIPAN HARI INI + Badge Kategori + Aksi (Bookmark & Bagikan)
                                                 Row(
