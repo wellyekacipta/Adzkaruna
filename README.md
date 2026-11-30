@@ -30,7 +30,7 @@ Aplikasi Kumpulan Doa Harian Muslimin modern berbasis **Android (Jetpack Compose
 5. **Qiblat**: Kompas penunjuk arah Ka'bah (295° Arah Barat Laut dari Indonesia) dengan visual derajat dan jarak ke Makkah.
 6. **Favorit**: Akses cepat doa-doa yang disimpan.
 
-### 5. 🎧 Audio Murotal Al-Qur'an & Suara Alam
+### 5. Audio Murotal Al-Qur'an & Suara Alam
 - **Murotal 114 Surah**: Akses pemutaran audio murotal jernih dengan 6 pilihan Qari ternama dunia (Syaikh Misyari Rasyid Al-Afasi, Abdurrahman as-Sudais, Abdullah Al-Juhany, Abdul-Muhsin Al-Qasim, Ibrahim Al-Dossari, Yasser Al-Dosari).
 - **Suara Alam (Nature Ambient Mixer)**: Relaksasi suara alam (Hujan, Api unggun, Jangkrik malam, Gemericik sungai) dengan pengaturan volume terpisah untuk relaksasi dan meditasi saat tadabbur Al-Qur'an.
 - **Visual Malam Khusyuk**: Suasana malam tenang dengan pendaran cahaya Al-Qur'an di atas Rehal kayu dan animasi rintik hujan dinamis saat fitur hujan diaktifkan.
