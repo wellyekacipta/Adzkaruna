@@ -4,7 +4,7 @@ Aplikasi Kumpulan Doa Harian Muslimin modern berbasis **Android (Jetpack Compose
 
 ---
 
-## ✨ Fitur-Fitur Utama
+## Fitur-Fitur Utama
 
 ### 1. 📿 Kumpulan Doa Lengkap & Shahih
 - **Aktivitas Harian**: Tidur, bangun, makan, kamar mandi, keluar/masuk rumah & masjid, berpakaian, bercermin, dll.
