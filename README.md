@@ -76,5 +76,5 @@ Aplikasi Kumpulan Doa Harian Muslimin modern berbasis **Android (Jetpack Compose
 
 ---
 
-## 📄 Lisensi
+## Lisensi
 Project ini dibuat untuk kebaikan dan kemaslahatan umat Muslim. Bebas digunakan dan dikembangkan untuk tujuan dakwah dan edukasi.
