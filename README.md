@@ -42,7 +42,7 @@ Aplikasi Kumpulan Doa Harian Muslimin modern berbasis **Android (Jetpack Compose
 - **Dzikir**: Rutinitas Dzikir Pagi, Dzikir Petang, Dzikir Setelah Salat, dan penghitung Tasbih digital ringkas (+33).
 - **Puasa & Kalender Hijriyah**: Kalender Islam lengkap dengan penanda Ayyamul Bidh (13, 14, 15), hari besar Islam, pencatatan puasa sunnah/wajib, serta hitung mundur (*live countdown*) Awal Ramadhan 1448 H.
 
-### 7. 🎨 Desain, Multi-Tema & Aksesibilitas
+### 7. Desain, Multi-Tema & Aksesibilitas
 - **Pilihan 4 Tema Tampilan**: Hijau Tosca (Default), Merah Marun, Biru Islami, serta Mode Gelap (*Midnight Deep*).
 - **Font Uthmanic Asli**: Menggunakan font Mushaf standar Madinah (`res/font/uthmanic.ttf`).
 - **Pengatur Ukuran Font**: Tombol perbesar/perkecil huruf Arab (`A-` / `A+`) langsung di layar doa.
