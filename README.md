@@ -22,7 +22,7 @@ Aplikasi Kumpulan Doa Harian Muslimin modern berbasis **Android (Jetpack Compose
 - Tombol **"Aamiinkan"** dengan penghitung (*counter*) interaktif dan respon getar (*haptic feedback*).
 - Tombol **"Suka / Like"** untuk memberikan dukungan moril.
 
-### 4. 🧭 6 Menu Utama Beranda
+### 4. 10 Menu Utama Beranda
 1. **Promises of Allah**: Janji-janji pasti Allah dalam Al-Qur'an (rezeki orang bersyukur, pengabulan doa, kemudahan bersama kesulitan, solusi bagi orang bertakwa, dll.) lengkap dengan ayat Arab Uthmanic dan hikmahnya.
 2. **Waktu Sholat**: Jadwal sholat harian (Imsak, Subuh, Terbit, Dzuhur, Ashar, Maghrib, Isya) dengan penunjuk waktu berikutnya (*Next Prayer Countdown*).
 3. **Doa-doa**: Akses langsung ke seluruh daftar doa lengkap.
