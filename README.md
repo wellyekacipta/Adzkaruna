@@ -60,7 +60,7 @@ Aplikasi Kumpulan Doa Harian Muslimin modern berbasis **Android (Jetpack Compose
 
 ---
 
-## 🚀 Cara Menjalankan Project
+## Cara Menjalankan Project
 1. Clone repositori ini:
    ```bash
    git clone https://github.com/wellyekacipta/DoaHarianMuslimin.git
