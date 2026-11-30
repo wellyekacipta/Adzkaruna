@@ -16,7 +16,7 @@ Aplikasi Kumpulan Doa Harian Muslimin modern berbasis **Android (Jetpack Compose
 ### 2. Doa Pilihan Hari Ini (Berdasarkan Favorit User)
 - Banner harian di beranda utama secara otomatis mengambil dan merotasi doa dari daftar **favorit yang sudah ditandai oleh pengguna**.
 
-### 3. 🤲 Amiinkan Doa Muslimin (Fitur Komunitas)
+### 3. Amiinkan Doa Muslimin (Fitur Komunitas)
 - Fitur saling mendoakan sesama muslim di seluruh Indonesia.
 - Tombol **"Kirim Doa →"** untuk menulis permohonan doa baru (nama/anonim, kota, isi doa).
 - Tombol **"Aamiinkan"** dengan penghitung (*counter*) interaktif dan respon getar (*haptic feedback*).
