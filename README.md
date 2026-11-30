@@ -13,7 +13,7 @@ Aplikasi Kumpulan Doa Harian Muslimin modern berbasis **Android (Jetpack Compose
 - **Keluarga & Orang Tua**: Doa untuk kedua orang tua, keturunan shalih, kebahagiaan keluarga.
 - **Dzikir Pagi & Petang**: Sayyidul Istighfar, Ayat Kursi, Radhitu billahi rabba.
 
-### 2. 🌟 Doa Pilihan Hari Ini (Berdasarkan Favorit User)
+### 2. Doa Pilihan Hari Ini (Berdasarkan Favorit User)
 - Banner harian di beranda utama secara otomatis mengambil dan merotasi doa dari daftar **favorit yang sudah ditandai oleh pengguna**.
 
 ### 3. 🤲 Amiinkan Doa Muslimin (Fitur Komunitas)
