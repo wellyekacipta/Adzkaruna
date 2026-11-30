@@ -35,7 +35,7 @@ Aplikasi Kumpulan Doa Harian Muslimin modern berbasis **Android (Jetpack Compose
 - **Suara Alam (Nature Ambient Mixer)**: Relaksasi suara alam (Hujan, Api unggun, Jangkrik malam, Gemericik sungai) dengan pengaturan volume terpisah untuk relaksasi dan meditasi saat tadabbur Al-Qur'an.
 - **Visual Malam Khusyuk**: Suasana malam tenang dengan pendaran cahaya Al-Qur'an di atas Rehal kayu dan animasi rintik hujan dinamis saat fitur hujan diaktifkan.
 
-### 6. 📊 Tracker Ibadah & Kalender Islam
+### 6. Tracker Ibadah & Kalender Islam
 - **Tilawah (Ngaji)**: Target halaman harian dengan indikator cincin melingkar, pencatatan sesi ngaji, *Heatmap* konsistensi bulanan, serta estimasi perjalanan khatam 30 Juz.
 - **Salat Fardhu**: Absensi dan riwayat 5 waktu salat dengan status (Tepat Waktu, Berjamaah, Terlambat, Terlewat) dan metrik bulanan.
 - **Salat Sunnah**: Pemantauan rutin Salat Tahajud (dengan pemilihan raka'at) dan Salat Dhuha, serta Rawatib & Witir.
