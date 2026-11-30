@@ -50,7 +50,7 @@ Aplikasi Kumpulan Doa Harian Muslimin modern berbasis **Android (Jetpack Compose
 
 ---
 
-## 🛠️ Tech Stack & Arsitektur
+## Tech Stack & Arsitektur
 - **Platform**: Android (Min SDK 24, Target SDK 37)
 - **Language**: Kotlin 2.x
 - **UI Framework**: Jetpack Compose dengan Material Design 3 (Material 3)
