@@ -32,7 +32,10 @@ import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
 import com.example.doaharianmuslimin.ui.theme.PrimaryTosca
 import com.example.doaharianmuslimin.ui.theme.UthmanicFontFamily
-import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val FootnoteParagraphRegex = Regex("^\\[\\d+\\].*", RegexOption.DOT_MATCHES_ALL)
 
@@ -58,7 +61,7 @@ fun DoaDetailBottomSheet(
     val isCompletedToday = remember(xpStateVersion, doa.id) {
         xpRepo.getTodayCompletedDoaIds().contains(doa.id)
     }
-    var xpFeedbackMessage by remember(doa.id) { mutableStateOf<String?>(null) }
+    val coroutineScope = rememberCoroutineScope()
     val globalFontStyle by remember(context) { PreferencesManager.observeArabicFontStyle(context) }.collectAsState()
     val effectiveArabicFontFamily = arabicFontFamily ?: globalFontStyle.fontFamily
     val vibrator = remember {
@@ -73,11 +76,42 @@ fun DoaDetailBottomSheet(
     var currentCount by remember(doa.id) { mutableIntStateOf(0) }
 
     fun triggerVibration() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator?.vibrate(VibrationEffect.createOneShot(35, VibrationEffect.DEFAULT_AMPLITUDE))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator?.vibrate(35)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator?.vibrate(VibrationEffect.createOneShot(30, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(30)
+            }
+        }
+    }
+
+    val sheetScrollState = rememberScrollState()
+    var hasMetMinDwell by remember(doa.id) { mutableStateOf(false) }
+    var autoClaimTriggered by remember(doa.id) { mutableStateOf(false) }
+
+    val hasScrolledToEnd by remember(doa.id) {
+        derivedStateOf {
+            sheetScrollState.maxValue == 0 || sheetScrollState.value >= (sheetScrollState.maxValue - 48)
+        }
+    }
+
+    LaunchedEffect(doa.id) {
+        hasMetMinDwell = false
+        delay(2500L)
+        hasMetMinDwell = true
+    }
+
+    LaunchedEffect(doa.id, isCompletedToday, hasMetMinDwell, hasScrolledToEnd, currentCount) {
+        val reachedRepeat = doa.repeatCount > 1 && currentCount >= doa.repeatCount
+        if (!isCompletedToday && !autoClaimTriggered && hasMetMinDwell && (hasScrolledToEnd || reachedRepeat)) {
+            autoClaimTriggered = true
+            val res = withContext(Dispatchers.IO) {
+                xpRepo.recordDoaCompleted(doa.id, doa.title)
+            }
+            if (res.awarded) {
+                triggerVibration()
+            }
         }
     }
 
@@ -93,7 +127,7 @@ fun DoaDetailBottomSheet(
                 .fillMaxWidth()
                 .fillMaxHeight(0.9f)
                 .padding(horizontal = 20.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(sheetScrollState)
         ) {
             // Header: Category and Action icons
             Row(
@@ -481,13 +515,8 @@ fun DoaDetailBottomSheet(
                                         if (currentCount < doa.repeatCount) {
                                             currentCount++
                                             if (currentCount == doa.repeatCount && !isCompletedToday) {
-                                                val res = xpRepo.recordDoaCompleted(doa.id, doa.title)
-                                                if (res.awarded) {
-                                                    xpFeedbackMessage = if (res.leveledUp) {
-                                                        "+${res.xpGained} XP • Naik ke Level ${res.newLevel}!"
-                                                    } else {
-                                                        "+${res.xpGained} XP • Doa selesai dibaca"
-                                                    }
+                                                coroutineScope.launch(Dispatchers.IO) {
+                                                    xpRepo.recordDoaCompleted(doa.id, doa.title)
                                                 }
                                             }
                                         } else {
@@ -526,54 +555,50 @@ fun DoaDetailBottomSheet(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            val xpTokens = rememberXpThemeTokens()
-            // Completion Button for +3 XP (Membaca Doa)
-            Button(
-                onClick = {
-                    if (!isCompletedToday) {
-                        val res = xpRepo.recordDoaCompleted(doa.id, doa.title)
-                        xpFeedbackMessage = if (res.awarded) {
-                            if (res.leveledUp) "+${res.xpGained} XP • Naik ke Level ${res.newLevel}!"
-                            else "+${res.xpGained} XP • Doa selesai dibaca"
-                        } else {
-                            res.message
-                        }
-                        triggerVibration()
-                    }
-                },
-                enabled = !isCompletedToday,
+            // Indikator Otomatis Penyelesaian Bacaan Doa
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = xpTokens.xpAccentSoft,
-                    disabledContainerColor = xpTokens.xpContainer
+                color = if (isCompletedToday) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (isCompletedToday) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                    } else {
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                    }
                 )
             ) {
-                Icon(
-                    imageVector = if (isCompletedToday) Icons.Default.CheckCircle else Icons.Default.TaskAlt,
-                    contentDescription = null,
-                    tint = if (isCompletedToday) xpTokens.xpAccent else Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (isCompletedToday) "Doa Selesai Dibaca Hari Ini ✓" else "Selesai Membaca Doa (+3 XP)",
-                    color = if (isCompletedToday) xpTokens.xpAccent else Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
-                )
-            }
-
-            xpFeedbackMessage?.let { msg ->
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = msg,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = xpTokens.xpAccent,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = if (isCompletedToday) Icons.Default.CheckCircle else Icons.AutoMirrored.Filled.MenuBook,
+                        contentDescription = null,
+                        tint = if (isCompletedToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = when {
+                            isCompletedToday -> "Doa Selesai Dibaca Hari Ini ✓"
+                            !hasScrolledToEnd -> "Gulir hingga akhir bacaan untuk menandai selesai"
+                            else -> "Menyimpan status bacaan doa..."
+                        },
+                        color = if (isCompletedToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (isCompletedToday) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))

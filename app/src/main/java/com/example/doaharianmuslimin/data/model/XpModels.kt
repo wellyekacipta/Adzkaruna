@@ -37,16 +37,46 @@ data class XpLevelProgress(
     val progressFraction: Float
 )
 
+enum class XpValidationStatus(val code: String) {
+    AUTO_VERIFIED("AUTO_VERIFIED"),
+    SELF_REPORT("SELF_REPORT"),
+    CAPPED("CAPPED"),
+    REJECTED("REJECTED")
+}
+
+enum class XpTransactionSource(val code: String) {
+    AUTOMATIC("AUTOMATIC"),
+    SELF_REPORT("SELF_REPORT")
+}
+
+@Immutable
+data class XpAwardRequest(
+    val userId: String,
+    val activityType: XpActivityCategory,
+    val activityId: String,
+    val activityName: String,
+    val activityDate: String,
+    val requestedXpAmount: Int = 0,
+    val validationStatus: XpValidationStatus,
+    val source: XpTransactionSource,
+    val dedupKey: String,
+    val dailyCountKey: String = activityType.name,
+    val bypassDailyGlobalCap: Boolean = false
+)
+
 @Immutable
 data class XpTransaction(
     val id: String,
     val accountId: String,
     val category: XpActivityCategory,
+    val activityId: String = "",
     val activityName: String,
     val xpAmount: Int,
     val localDate: String,
     val timestamp: Long,
-    val dedupKey: String
+    val dedupKey: String,
+    val validationStatus: String = XpValidationStatus.AUTO_VERIFIED.code,
+    val source: String = XpTransactionSource.AUTOMATIC.code
 )
 
 @Immutable

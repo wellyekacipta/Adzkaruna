@@ -38,8 +38,9 @@ import com.example.doaharianmuslimin.data.SirahChapter
 import com.example.doaharianmuslimin.data.SirahRepository
 import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
-import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Immutable
 data class IslamicInsight(
@@ -269,6 +270,23 @@ fun ExploreScreen(
                 scrollState.maxValue == 0 || scrollState.value >= (scrollState.maxValue - 48)
             }
         }
+        var hasMetMinReadTime by remember(chapter.id) { mutableStateOf(false) }
+        var autoSirahClaimed by remember(chapter.id) { mutableStateOf(false) }
+
+        LaunchedEffect(chapter.id) {
+            hasMetMinReadTime = false
+            delay(3500L)
+            hasMetMinReadTime = true
+        }
+
+        LaunchedEffect(chapter.id, isCompletedToday, hasScrolledToBottom, hasMetMinReadTime) {
+            if (!isCompletedToday && !autoSirahClaimed && hasScrolledToBottom && hasMetMinReadTime) {
+                autoSirahClaimed = true
+                withContext(Dispatchers.IO) {
+                    xpRepo.recordSirahCompleted(chapter.id, chapter.title)
+                }
+            }
+        }
 
         ModalBottomSheet(
             onDismissRequest = { selectedSirah = null },
@@ -359,41 +377,49 @@ fun ExploreScreen(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                val xpTokens = rememberXpThemeTokens()
-                Button(
-                    onClick = {
-                        val res = xpRepo.recordSirahCompleted(chapter.id, chapter.title)
-                        selectedSirah = null
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar(res.message)
-                        }
-                    },
-                    enabled = !isCompletedToday && hasScrolledToBottom,
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = xpTokens.xpAccentSoft,
-                        disabledContainerColor = if (isCompletedToday) xpTokens.xpContainer
-                        else MaterialTheme.colorScheme.surfaceVariant
+                    color = if (isCompletedToday) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isCompletedToday) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        }
                     )
                 ) {
-                    Icon(
-                        imageVector = if (isCompletedToday) Icons.Default.CheckCircle else Icons.Default.TaskAlt,
-                        contentDescription = null,
-                        tint = if (isCompletedToday) xpTokens.xpAccent else if (hasScrolledToBottom) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = when {
-                            isCompletedToday -> "Materi Selesai Hari Ini ✓"
-                            hasScrolledToBottom -> "Tandai Materi Selesai (+5 XP)"
-                            else -> "Gulir ke bawah untuk menyelesaikan materi"
-                        },
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isCompletedToday) xpTokens.xpAccent else if (hasScrolledToBottom) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isCompletedToday) Icons.Default.CheckCircle else Icons.Default.MenuBook,
+                            contentDescription = null,
+                            tint = if (isCompletedToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = when {
+                                isCompletedToday -> "Materi Selesai Hari Ini ✓"
+                                hasScrolledToBottom -> "Menyimpan progres materi..."
+                                else -> "Gulir ke bawah setelah membaca untuk menandai selesai"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = if (isCompletedToday) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isCompletedToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(28.dp))
@@ -506,14 +532,13 @@ private fun ExploreBody(
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Bagian Sirah Nabawiyah (Materi Resmi +5 XP, Maks 2 Materi/Hari)
+                // Bagian Sirah Nabawiyah
                 if (filteredSirah.isNotEmpty()) {
                     item {
-                        val xpTokens = rememberXpThemeTokens()
                         Surface(
-                            color = xpTokens.xpContainer,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, xpTokens.xpBorder),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -531,7 +556,7 @@ private fun ExploreBody(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Baca materi sampai selesai untuk meraih +5 XP",
+                                        text = "Pelajari kisah perjalanan dan keteladanan Rasulullah SAW",
                                         fontSize = 11.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -540,7 +565,7 @@ private fun ExploreBody(
                                     text = "${completedSirahToday.size.coerceAtMost(XpRepository.SIRAH_DAILY_CAP_COUNT)}/${XpRepository.SIRAH_DAILY_CAP_COUNT} hari ini",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = xpTokens.xpAccent
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -551,7 +576,6 @@ private fun ExploreBody(
                         key = { it.id },
                         contentType = { "SirahChapter" }
                     ) { chapter ->
-                        val xpTokens = rememberXpThemeTokens()
                         val isDoneToday = completedSirahToday.contains(chapter.id)
                         val isDoneAllTime = completedSirahAllTime.contains(chapter.id)
                         Card(
@@ -563,7 +587,7 @@ private fun ExploreBody(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = BorderStroke(
                                 1.dp,
-                                if (isDoneToday) xpTokens.xpBorder
+                                if (isDoneToday) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                                 else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                             )
                         ) {
@@ -575,7 +599,7 @@ private fun ExploreBody(
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (isDoneToday) xpTokens.xpContainer else MaterialTheme.colorScheme.primaryContainer,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -583,7 +607,7 @@ private fun ExploreBody(
                                             text = "${chapter.orderNumber}",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 14.sp,
-                                            color = if (isDoneToday) xpTokens.xpAccent else MaterialTheme.colorScheme.primary
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                 }
@@ -615,7 +639,7 @@ private fun ExploreBody(
                                     Icon(
                                         imageVector = Icons.Default.CheckCircle,
                                         contentDescription = "Selesai",
-                                        tint = if (isDoneToday) xpTokens.xpAccent else MaterialTheme.colorScheme.primary,
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 } else {

@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -91,13 +92,13 @@ import com.example.doaharianmuslimin.data.model.QuranSurah
 import com.example.doaharianmuslimin.ui.theme.AccentGold
 import com.example.doaharianmuslimin.ui.theme.PrimaryTosca
 import com.example.doaharianmuslimin.ui.theme.PrimaryToscaDark
-import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
 import com.example.doaharianmuslimin.ui.theme.UthmanicFontFamily
 import com.example.doaharianmuslimin.ui.theme.IndoPakFontFamily
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -1096,16 +1097,18 @@ fun QuranScreen(
                                 todayQuranVerseXp = todayQuranVerseXp,
                                 onMarkAyatRead = { sNum, sName, aNum ->
                                     val vKey = "$sNum:$aNum"
-                                    val res = xpRepo.recordQuranVerseRead(vKey, sName, aNum)
-                                    Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                    coroutineScope.launch(Dispatchers.IO) {
+                                        xpRepo.recordQuranVerseRead(vKey, sName, aNum)
+                                    }
                                 },
                                 onMarkPageComplete = { page, sName ->
-                                    val wasDone = xpRepo.isQuranPageCompletedToday(page)
-                                    val res = xpRepo.recordQuranPageCompleted(page, sName)
-                                    if (!wasDone && res.awarded) {
-                                        trackerRepo.addTilawahPages(1)
+                                    coroutineScope.launch(Dispatchers.IO) {
+                                        val wasDone = xpRepo.isQuranPageCompletedToday(page)
+                                        val res = xpRepo.recordQuranPageCompleted(page, sName)
+                                        if (!wasDone && res.awarded) {
+                                            trackerRepo.addTilawahPages(1)
+                                        }
                                     }
-                                    Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
                                 },
                                 onPlayAyatAudio = { url -> playAyatAudio(url) },
                                 onSaveBookmark = { page, sName, sNum -> saveBookmark(page, sName, sNum) },
@@ -1372,56 +1375,64 @@ fun QuranScreen(
                                                     }
                                                 }
 
-                                                // Tombol Selesai Halaman (+5 XP)
-                                                val xpTokens = rememberXpThemeTokens()
+                                                // Status Otomatis Penyelesaian Halaman Mushaf
                                                 val isPageCompletedToday = remember(xpStateVersion, currentMushafPage) {
                                                     xpRepo.isQuranPageCompletedToday(currentMushafPage)
                                                 }
-                                                val filledContentColor = if (xpTokens.isDark) Color(0xFF1A0F2E) else Color.White
-                                                Box(
-                                                    modifier = Modifier
-                                                        .border(
-                                                            0.8.dp,
-                                                            if (isPageCompletedToday) xpTokens.xpBorder else xpTokens.xpAccent,
-                                                            RoundedCornerShape(3.dp)
-                                                        )
-                                                        .background(
-                                                            if (isPageCompletedToday) xpTokens.xpContainer else xpTokens.xpAccent,
-                                                            shape = RoundedCornerShape(3.dp)
-                                                        )
-                                                        .clickable(enabled = !isPageCompletedToday) {
-                                                            val verseKeys = pageData?.versesMap?.keys?.toList() ?: emptyList()
-                                                            val res = xpRepo.recordQuranPageCompleted(currentMushafPage, currentSurahName, verseKeys)
-                                                            if (res.awarded) {
-                                                                trackerRepo.addTilawahPages(1)
-                                                            }
-                                                            Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                                var mushafDwellSeconds by remember(currentMushafPage) { mutableIntStateOf(0) }
+                                                LaunchedEffect(currentMushafPage, isPageCompletedToday, isLoadingPage) {
+                                                    if (!isPageCompletedToday && !isLoadingPage) {
+                                                        while (mushafDwellSeconds < 20) {
+                                                            delay(1000L)
+                                                            mushafDwellSeconds++
                                                         }
-                                                        .padding(horizontal = 4.dp, vertical = 1.dp),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.Center
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = if (isPageCompletedToday) Icons.Default.CheckCircle else Icons.Default.TaskAlt,
-                                                            contentDescription = null,
-                                                            tint = if (isPageCompletedToday) xpTokens.xpAccent else filledContentColor,
-                                                            modifier = Modifier.size(10.dp)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(3.dp))
-                                                        Text(
-                                                            text = if (isPageCompletedToday) "Selesai ✓" else "Selesai +5 XP",
-                                                            fontSize = 8.5.sp,
-                                                            fontWeight = FontWeight.Black,
-                                                            color = if (isPageCompletedToday) xpTokens.xpAccent else filledContentColor,
-                                                            letterSpacing = 0.2.sp,
-                                                            style = TextStyle(
-                                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                                                lineHeight = 9.sp
+                                                        val verseKeys = pageData?.versesMap?.keys?.toList() ?: emptyList()
+                                                        val res = withContext(Dispatchers.IO) {
+                                                            xpRepo.recordQuranPageCompleted(currentMushafPage, currentSurahName, verseKeys)
+                                                        }
+                                                        if (res.awarded) {
+                                                            trackerRepo.addTilawahPages(1)
+                                                        }
+                                                    }
+                                                }
+                                                if (isPageCompletedToday) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .border(
+                                                                0.8.dp,
+                                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                                                RoundedCornerShape(3.dp)
                                                             )
-                                                        )
+                                                            .background(
+                                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                                                shape = RoundedCornerShape(3.dp)
+                                                            )
+                                                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.Center
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.CheckCircle,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(10.dp)
+                                                            )
+                                                            Spacer(modifier = Modifier.width(3.dp))
+                                                            Text(
+                                                                text = "Terbaca ✓",
+                                                                fontSize = 8.5.sp,
+                                                                fontWeight = FontWeight.Black,
+                                                                color = MaterialTheme.colorScheme.primary,
+                                                                letterSpacing = 0.2.sp,
+                                                                style = TextStyle(
+                                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                                    lineHeight = 9.sp
+                                                                )
+                                                            )
+                                                        }
                                                     }
                                                 }
 
@@ -1832,26 +1843,22 @@ fun QuranScreen(
                                                             }
 
                                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                                val sheetXpTokens = rememberXpThemeTokens()
                                                                 val sheetVerseKey = "$ayatSurahNum:${ayatItem.number}"
                                                                 val isSheetAyatRead = todayReadVerseKeys.contains(sheetVerseKey)
-                                                                FilledTonalButton(
-                                                                    onClick = {
-                                                                        val res = xpRepo.recordQuranVerseRead(sheetVerseKey, ayatSurahName, ayatItem.number)
-                                                                        Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
-                                                                    },
-                                                                    enabled = !isSheetAyatRead,
-                                                                    shape = RoundedCornerShape(6.dp),
-                                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                                                    modifier = Modifier.height(28.dp),
-                                                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                                                        containerColor = if (isSheetAyatRead) sheetXpTokens.xpContainer else sheetXpTokens.xpAccent,
-                                                                        contentColor = if (isSheetAyatRead) sheetXpTokens.xpAccent else if (sheetXpTokens.isDark) Color(0xFF1A0F2E) else Color.White,
-                                                                        disabledContainerColor = sheetXpTokens.xpContainer,
-                                                                        disabledContentColor = sheetXpTokens.xpAccent
-                                                                    )
-                                                                ) {
-                                                                    Text(if (isSheetAyatRead) "✓" else "+1 XP", fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                                                if (isSheetAyatRead) {
+                                                                    Surface(
+                                                                        shape = RoundedCornerShape(6.dp),
+                                                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                                                                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                                                                    ) {
+                                                                        Text(
+                                                                            text = "Dibaca ✓",
+                                                                            fontSize = 9.5.sp,
+                                                                            fontWeight = FontWeight.Bold,
+                                                                            color = MaterialTheme.colorScheme.primary,
+                                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                                                        )
+                                                                    }
                                                                 }
 
                                                                 FilledTonalButton(
@@ -2273,6 +2280,18 @@ fun QuranScreen(
         if (selectedAyatForTafsir != null) {
             val ayat = selectedAyatForTafsir!!
             val surahName = selectedTafsirSurahName.ifBlank { selectedSurah?.name ?: "Al-Qur'an" }
+            val tafsirSurahNum = selectedTafsirSurahNumber.takeIf { it > 0 } ?: selectedSurah?.number ?: 1
+            val tafsirVerseKey = "$tafsirSurahNum:${ayat.number}"
+
+            // Automatic tracking saat pengguna membaca tafsir/terjemahan ayat (>= 3 detik aktif)
+            LaunchedEffect(tafsirVerseKey) {
+                if (!todayReadVerseKeys.contains(tafsirVerseKey)) {
+                    delay(3000L)
+                    withContext(Dispatchers.IO) {
+                        xpRepo.recordQuranVerseRead(tafsirVerseKey, surahName, ayat.number)
+                    }
+                }
+            }
 
             ModalBottomSheet(
                 onDismissRequest = {
@@ -3064,41 +3083,72 @@ fun SurahPerBarisPage(
             }
         }
     } else {
+        val listState = rememberLazyListState()
+        val hasBasmalahHeader = surahNumber != 1 && surahNumber != 9
+        val headerItemCount = if (hasBasmalahHeader) 2 else 1
+        val latestReadVerseKeys by rememberUpdatedState(todayReadVerseKeys)
+        val verseDwellMs = remember(surahNumber) { mutableStateMapOf<String, Long>() }
+        val pageDwellMs = remember(surahNumber) { mutableStateMapOf<Int, Long>() }
+        val autoAwardedPages = remember(surahNumber) { mutableStateMapOf<Int, Boolean>() }
+        val autoReadVersesSession = remember(surahNumber) { mutableStateMapOf<String, Boolean>() }
+
+        // Pelacakan pembacaan otomatis: memerlukan waktu baca aktif (dwell >= 3.5 detik/ayat)
+        // sehingga scroll cepat atau sekadar membuka halaman TIDAK menghasilkan XP.
+        LaunchedEffect(surahNumber, qcfVerses, listState) {
+            while (true) {
+                delay(1000L)
+                val visibleAyatIndices = listState.layoutInfo.visibleItemsInfo
+                    .mapNotNull { info ->
+                        val vIdx = info.index - headerItemCount
+                        if (vIdx in qcfVerses.indices) qcfVerses[vIdx] else null
+                    }
+
+                var awardedInTick = false
+                for (visibleAyat in visibleAyatIndices) {
+                    val vKey = "$surahNumber:${visibleAyat.verseNumber}"
+                    val pageNum = visibleAyat.pageNumber
+                    pageDwellMs[pageNum] = (pageDwellMs[pageNum] ?: 0L) + 1000L
+
+                    val newDwell = (verseDwellMs[vKey] ?: 0L) + 1000L
+                    verseDwellMs[vKey] = newDwell
+
+                    if (!awardedInTick &&
+                        newDwell >= 3500L &&
+                        !latestReadVerseKeys.contains(vKey) &&
+                        autoReadVersesSession[vKey] != true
+                    ) {
+                        autoReadVersesSession[vKey] = true
+                        onMarkAyatRead(surahNumber, surahName, visibleAyat.verseNumber)
+                        awardedInTick = true
+                    }
+
+                    // Deteksi penyelesaian halaman: jika seluruh ayat di halaman (pada surah ini)
+                    // sudah dibaca ATAU pengguna aktif membaca >= 20 detik di halaman tersebut
+                    if (autoAwardedPages[pageNum] != true) {
+                        val versesOfPage = qcfVerses.filter { it.pageNumber == pageNum }
+                        val allPageVersesRead = versesOfPage.isNotEmpty() && versesOfPage.all {
+                            val k = "$surahNumber:${it.verseNumber}"
+                            latestReadVerseKeys.contains(k) || autoReadVersesSession[k] == true
+                        }
+                        val readOnPageCount = versesOfPage.count {
+                            val k = "$surahNumber:${it.verseNumber}"
+                            latestReadVerseKeys.contains(k) || autoReadVersesSession[k] == true
+                        }
+                        if (allPageVersesRead || ((pageDwellMs[pageNum] ?: 0L) >= 20_000L && readOnPageCount >= 2)) {
+                            autoAwardedPages[pageNum] = true
+                            onMarkPageComplete(pageNum, surahName)
+                        }
+                    }
+                }
+            }
+        }
+
         LazyColumn(
+            state = listState,
             modifier = modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(key = "quran_xp_banner_$surahNumber") {
-                val xpTokens = rememberXpThemeTokens()
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = xpTokens.xpContainer,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, xpTokens.xpBorder)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "XP Ayat Hari Ini: $todayQuranVerseXp / ${XpRepository.QURAN_VERSE_DAILY_CAP_XP} XP",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = xpTokens.xpAccent
-                        )
-                        Text(
-                            text = "+1 XP/ayat • +5 XP/hal",
-                            fontSize = 10.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
             // Basmalah Header (kecuali Al-Fatihah [1] dan At-Taubah [9])
             if (surahNumber != 1 && surahNumber != 9) {
                 item(key = "bismillah_header_$surahNumber") {
@@ -3387,48 +3437,51 @@ fun SurahPerBarisPage(
                         Spacer(modifier = Modifier.height(10.dp))
 
                         val verseKey = "$surahNumber:${ayat.verseNumber}"
-                        val xpTokens = rememberXpThemeTokens()
                         val isAyatReadToday = todayReadVerseKeys.contains(verseKey)
+                        val isActivelyReading = !isAyatReadToday && (verseDwellMs[verseKey] ?: 0L) > 0L
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedButton(
-                                onClick = { onMarkAyatRead(surahNumber, surahName, ayat.verseNumber) },
-                                enabled = !isAyatReadToday,
+                            Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(30.dp),
-                                border = BorderStroke(1.dp, xpTokens.xpBorder)
+                                color = if (isAyatReadToday) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isAyatReadToday) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color.Transparent
+                                )
                             ) {
-                                Icon(
-                                    imageVector = if (isAyatReadToday) Icons.Default.CheckCircle else Icons.Default.TaskAlt,
-                                    contentDescription = null,
-                                    tint = xpTokens.xpAccent,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = if (isAyatReadToday) "Ayat Selesai ✓" else "Selesai Ayat (+1 XP)",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = xpTokens.xpAccent
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (isAyatReadToday) Icons.Default.CheckCircle else Icons.AutoMirrored.Filled.MenuBook,
+                                        contentDescription = null,
+                                        tint = if (isAyatReadToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = when {
+                                            isAyatReadToday -> "Ayat Dibaca ✓"
+                                            isActivelyReading -> "Membaca..."
+                                            else -> "Belum dibaca"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isAyatReadToday) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isAyatReadToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
 
-                            TextButton(
-                                onClick = { onMarkPageComplete(ayat.pageNumber, surahName) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.height(30.dp)
-                            ) {
-                                Text(
-                                    text = "Selesai Hal. ${ayat.pageNumber} (+5 XP)",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
+                            Text(
+                                text = "Hal. ${ayat.pageNumber}",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 }

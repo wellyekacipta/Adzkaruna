@@ -14,9 +14,12 @@ import com.example.doaharianmuslimin.data.model.KhgtCalendarDay
 import com.example.doaharianmuslimin.data.model.UserAccount
 import com.example.doaharianmuslimin.data.model.XpAccountStats
 import com.example.doaharianmuslimin.data.model.XpActivityCategory
+import com.example.doaharianmuslimin.data.model.XpAwardRequest
 import com.example.doaharianmuslimin.data.model.XpAwardResult
 import com.example.doaharianmuslimin.data.model.XpHistoryPeriodFilter
 import com.example.doaharianmuslimin.data.model.XpTransaction
+import com.example.doaharianmuslimin.data.model.XpTransactionSource
+import com.example.doaharianmuslimin.data.model.XpValidationStatus
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -83,6 +86,28 @@ class XpRepository private constructor(context: Context) {
     }
 
     private val lock = Any()
+    @Volatile
+    private var policyConfig = XpPolicyConfig()
+    private val recentAwardTimesByCategory = mutableMapOf<String, ArrayDeque<Long>>()
+    private val lastNotifiedLevelByAccount = mutableMapOf<String, Int>()
+
+    fun getPolicyConfig(): XpPolicyConfig = policyConfig
+
+    fun updatePolicyConfig(config: XpPolicyConfig) {
+        synchronized(lock) {
+            policyConfig = config
+        }
+    }
+
+    fun getAuditLogCount(): Int {
+        return synchronized(lock) {
+            singleIntQuery(
+                dbHelper.readableDatabase,
+                "SELECT COUNT(*) FROM ${AdzkarunaDatabaseHelper.TABLE_XP_AUDIT_LOG} WHERE account_id = ?",
+                arrayOf(getActiveAccountId())
+            )
+        }
+    }
 
     init {
         synchronized(lock) {
@@ -220,44 +245,43 @@ class XpRepository private constructor(context: Context) {
         }
     }
 
-    // ==================== 10 AKTIVITAS RESMI PENGHASIL XP ====================
+    // ==================== 10 AKTIVITAS RESMI PENGHASIL XP (HYBRID ENGINE) ====================
 
     /**
-     * A. Membaca Doa: +3 XP per doa selesai, 1x per doa per hari lokal.
+     * A. Membaca Doa (Automatic XP): +3 XP per doa selesai, 1x per doa per hari lokal.
      */
     fun recordDoaCompleted(doaId: Int, doaTitle: String, nowMillis: Long = System.currentTimeMillis()): XpAwardResult {
         val localDate = getLocalDateKey(nowMillis)
-        return synchronized(lock) {
-            val db = dbHelper.writableDatabase
-            val accountId = getActiveAccountId()
-            val dedupKey = "doa_${doaId}_$localDate"
-            executeXpTransaction(
-                db = db,
-                accountId = accountId,
-                category = XpActivityCategory.MEMBACA_DOA,
+        val accountId = getActiveAccountId()
+        return awardXP(
+            request = XpAwardRequest(
+                userId = accountId,
+                activityType = XpActivityCategory.MEMBACA_DOA,
+                activityId = doaId.toString(),
                 activityName = doaTitle,
-                xpAmount = DOA_XP,
-                localDate = localDate,
-                timestamp = nowMillis,
-                dedupKey = dedupKey,
-                alreadyClaimedMessage = "XP doa ini hari ini sudah diperoleh."
-            ) {
-                db.execSQL(
-                    """
-                    INSERT INTO ${AdzkarunaDatabaseHelper.TABLE_DOA_COMPLETED_ALL_TIME}(account_id, doa_id, completion_count, last_completed_date)
-                    VALUES(?, ?, 1, ?)
-                    ON CONFLICT(account_id, doa_id) DO UPDATE SET
-                        completion_count = completion_count + 1,
-                        last_completed_date = excluded.last_completed_date
-                    """.trimIndent(),
-                    arrayOf<Any>(accountId, doaId, localDate)
-                )
-            }
+                activityDate = localDate,
+                validationStatus = XpValidationStatus.AUTO_VERIFIED,
+                source = XpTransactionSource.AUTOMATIC,
+                dedupKey = "doa_${doaId}_$localDate"
+            ),
+            nowMillis = nowMillis,
+            alreadyClaimedMessage = "Aktivitas ini sudah tercatat sebelumnya."
+        ) { db, _ ->
+            db.execSQL(
+                """
+                INSERT INTO ${AdzkarunaDatabaseHelper.TABLE_DOA_COMPLETED_ALL_TIME}(account_id, doa_id, completion_count, last_completed_date)
+                VALUES(?, ?, 1, ?)
+                ON CONFLICT(account_id, doa_id) DO UPDATE SET
+                    completion_count = completion_count + 1,
+                    last_completed_date = excluded.last_completed_date
+                """.trimIndent(),
+                arrayOf<Any>(accountId, doaId, localDate)
+            )
         }
     }
 
     /**
-     * B1. Membaca Al-Qur'an (per ayat): +1 XP/ayat, maks 30 XP/hari, ayat sama 1x/hari.
+     * B1. Membaca Al-Qur'an (per ayat, Automatic XP): +1 XP/ayat, maks 30 XP/hari, ayat sama 1x/hari.
      */
     fun recordQuranVerseRead(
         verseKey: String,
@@ -266,41 +290,58 @@ class XpRepository private constructor(context: Context) {
         nowMillis: Long = System.currentTimeMillis()
     ): XpAwardResult {
         val localDate = getLocalDateKey(nowMillis)
+        val accountId = getActiveAccountId()
         return synchronized(lock) {
             val db = dbHelper.writableDatabase
-            val accountId = getActiveAccountId()
             ensureAccountRowExists(db, accountId)
 
-            val alreadyReadToday = hasQuranVerseToday(db, accountId, localDate, verseKey)
-            if (alreadyReadToday) {
-                return@synchronized emptyResult(db, accountId, "Ayat ini sudah tercatat hari ini.")
+            if (hasQuranVerseToday(db, accountId, localDate, verseKey)) {
+                logAuditLocked(
+                    db = db,
+                    accountId = accountId,
+                    category = XpActivityCategory.MEMBACA_QURAN,
+                    activityId = verseKey,
+                    xpAmount = 0,
+                    localDate = localDate,
+                    timestamp = nowMillis,
+                    validationStatus = XpValidationStatus.REJECTED.code,
+                    source = XpTransactionSource.AUTOMATIC.code,
+                    note = "DUPLICATE_QURAN_VERSE"
+                )
+                return@synchronized emptyResult(db, accountId, "Aktivitas ini sudah tercatat sebelumnya.")
             }
 
             val dailyVerseXp = getDailyCategoryXp(db, accountId, localDate, XpActivityCategory.MEMBACA_QURAN, "quran_verse_")
-            val canAwardXp = dailyVerseXp < QURAN_VERSE_DAILY_CAP_XP
-            val xpToGrant = if (canAwardXp) QURAN_VERSE_XP else 0
-
-            val dedupKey = "quran_verse_${verseKey}_$localDate"
-            executeXpOrActivity(
-                db = db,
-                accountId = accountId,
-                category = XpActivityCategory.MEMBACA_QURAN,
+            val withinVerseCap = dailyVerseXp < policyConfig.quranVerseDailyCapXp
+            val request = XpAwardRequest(
+                userId = accountId,
+                activityType = XpActivityCategory.MEMBACA_QURAN,
+                activityId = verseKey,
                 activityName = "Ayat $surahName : $ayahNumber",
-                xpAmount = xpToGrant,
-                localDate = localDate,
-                timestamp = nowMillis,
-                dedupKey = dedupKey,
-                dailyCountKey = "QURAN_VERSE",
-                messageWhenNoXp = "Batas harian 30 XP ayat telah tercapai (bacaan tetap tercatat)."
-            ) {
-                db.execSQL(
+                activityDate = localDate,
+                validationStatus = if (withinVerseCap) XpValidationStatus.AUTO_VERIFIED else XpValidationStatus.CAPPED,
+                source = XpTransactionSource.AUTOMATIC,
+                dedupKey = "quran_verse_${verseKey}_$localDate",
+                dailyCountKey = XpPolicyConfig.SUBTYPE_QURAN_VERSE
+            )
+
+            awardXPLocked(
+                db = db,
+                request = request,
+                nowMillis = nowMillis,
+                subType = XpPolicyConfig.SUBTYPE_QURAN_VERSE,
+                overrideZeroByCategoryCap = !withinVerseCap,
+                alreadyClaimedMessage = "Aktivitas ini sudah tercatat sebelumnya.",
+                cappedMessage = "Batas harian 30 XP ayat telah tercapai (bacaan tetap tercatat)."
+            ) { txDb, grantedXp ->
+                txDb.execSQL(
                     """
                     INSERT OR IGNORE INTO ${AdzkarunaDatabaseHelper.TABLE_QURAN_VERSES_DAILY}(account_id, local_date, verse_key, xp_awarded)
                     VALUES(?, ?, ?, ?)
                     """.trimIndent(),
-                    arrayOf<Any>(accountId, localDate, verseKey, xpToGrant)
+                    arrayOf<Any>(accountId, localDate, verseKey, grantedXp)
                 )
-                db.execSQL(
+                txDb.execSQL(
                     """
                     INSERT OR IGNORE INTO ${AdzkarunaDatabaseHelper.TABLE_QURAN_VERSES_ALL_TIME}(account_id, verse_key, first_read_date)
                     VALUES(?, ?, ?)
@@ -312,7 +353,7 @@ class XpRepository private constructor(context: Context) {
     }
 
     /**
-     * B2. Menyelesaikan satu halaman Al-Qur'an: bonus +5 XP, 1x per halaman per hari.
+     * B2. Menyelesaikan satu halaman Al-Qur'an (Automatic XP): bonus +5 XP, 1x per halaman per hari.
      */
     fun recordQuranPageCompleted(
         pageNumber: Int,
@@ -323,45 +364,97 @@ class XpRepository private constructor(context: Context) {
         val safePage = pageNumber.coerceIn(1, 604)
         val localDate = getLocalDateKey(nowMillis)
         val juzNumber = QuranRepository.getJuzForPage(safePage)
-        return synchronized(lock) {
-            val db = dbHelper.writableDatabase
-            val accountId = getActiveAccountId()
-            val dedupKey = "quran_page_${safePage}_$localDate"
+        val accountId = getActiveAccountId()
 
-            executeXpTransaction(
-                db = db,
-                accountId = accountId,
-                category = XpActivityCategory.MEMBACA_QURAN,
+        return awardXP(
+            request = XpAwardRequest(
+                userId = accountId,
+                activityType = XpActivityCategory.MEMBACA_QURAN,
+                activityId = "page_$safePage",
                 activityName = "Selesai Halaman $safePage ($surahName)",
-                xpAmount = QURAN_PAGE_BONUS_XP,
-                localDate = localDate,
-                timestamp = nowMillis,
-                dedupKey = dedupKey,
-                alreadyClaimedMessage = "Bonus halaman $safePage hari ini sudah diperoleh."
-            ) {
+                activityDate = localDate,
+                validationStatus = XpValidationStatus.AUTO_VERIFIED,
+                source = XpTransactionSource.AUTOMATIC,
+                dedupKey = "quran_page_${safePage}_$localDate"
+            ),
+            nowMillis = nowMillis,
+            subType = XpPolicyConfig.SUBTYPE_QURAN_PAGE,
+            alreadyClaimedMessage = "Aktivitas ini sudah tercatat sebelumnya."
+        ) { db, _ ->
+            db.execSQL(
+                """
+                INSERT INTO ${AdzkarunaDatabaseHelper.TABLE_QURAN_PAGES_ALL_TIME}(account_id, page_number, juz_number, first_read_date, last_read_date)
+                VALUES(?, ?, ?, ?, ?)
+                ON CONFLICT(account_id, page_number) DO UPDATE SET last_read_date = excluded.last_read_date
+                """.trimIndent(),
+                arrayOf<Any>(accountId, safePage, juzNumber, localDate, localDate)
+            )
+            for (vKey in verseKeysOnPage) {
                 db.execSQL(
                     """
-                    INSERT INTO ${AdzkarunaDatabaseHelper.TABLE_QURAN_PAGES_ALL_TIME}(account_id, page_number, juz_number, first_read_date, last_read_date)
-                    VALUES(?, ?, ?, ?, ?)
-                    ON CONFLICT(account_id, page_number) DO UPDATE SET last_read_date = excluded.last_read_date
+                    INSERT OR IGNORE INTO ${AdzkarunaDatabaseHelper.TABLE_QURAN_VERSES_ALL_TIME}(account_id, verse_key, first_read_date)
+                    VALUES(?, ?, ?)
                     """.trimIndent(),
-                    arrayOf<Any>(accountId, safePage, juzNumber, localDate, localDate)
+                    arrayOf<Any>(accountId, vKey, localDate)
                 )
-                for (vKey in verseKeysOnPage) {
-                    db.execSQL(
-                        """
-                        INSERT OR IGNORE INTO ${AdzkarunaDatabaseHelper.TABLE_QURAN_VERSES_ALL_TIME}(account_id, verse_key, first_read_date)
-                        VALUES(?, ?, ?)
-                        """.trimIndent(),
-                        arrayOf<Any>(accountId, vKey, localDate)
-                    )
-                }
             }
         }
     }
 
     /**
-     * C. Mendengarkan Murotal: +15 XP setelah durasi putar sebenarnya >= 60 menit dalam satu hari lokal.
+     * C. Mendengarkan Murotal dengan deduplikasi segmen audio agar pengulangan bagian audio
+     * yang sama berulang-ulang tidak dihitung sebagai durasi tambahan.
+     */
+    fun recordMurotalSegmentPlayback(
+        surahNumber: Int,
+        surahName: String,
+        positionMs: Long,
+        deltaMs: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ): XpAwardResult {
+        if (deltaMs <= 0L || positionMs < 0L) {
+            return synchronized(lock) { emptyResult(dbHelper.readableDatabase, getActiveAccountId(), "") }
+        }
+        val safeDelta = deltaMs.coerceAtMost(10_000L)
+        val localDate = getLocalDateKey(nowMillis)
+        val endSec = (positionMs / 1000L).coerceAtLeast(0L)
+        val startSec = ((positionMs - safeDelta).coerceAtLeast(0L) / 1000L).coerceAtMost(endSec)
+
+        return synchronized(lock) {
+            val db = dbHelper.writableDatabase
+            val accountId = getActiveAccountId()
+            ensureAccountRowExists(db, accountId)
+
+            var newlyCoveredSeconds = 0
+            for (sec in startSec..endSec) {
+                val segKey = "${surahNumber}_$sec"
+                val cvSeg = ContentValues().apply {
+                    put("account_id", accountId)
+                    put("local_date", localDate)
+                    put("segment_key", segKey)
+                }
+                val rowId = db.insertWithOnConflict(
+                    AdzkarunaDatabaseHelper.TABLE_MUROTAL_SEGMENTS_DAILY,
+                    null,
+                    cvSeg,
+                    SQLiteDatabase.CONFLICT_IGNORE
+                )
+                if (rowId != -1L) {
+                    newlyCoveredSeconds++
+                }
+            }
+
+            if (newlyCoveredSeconds == 0) {
+                // Bagian audio yang sama sudah didengarkan hari ini -> tidak menambah durasi duplikat
+                return@synchronized emptyResult(db, accountId, "")
+            }
+
+            recordMurotalPlaybackDeltaLocked(db, accountId, localDate, safeDelta, surahName, nowMillis)
+        }
+    }
+
+    /**
+     * C. Mendengarkan Murotal (Automatic XP): +15 XP setelah durasi putar sebenarnya >= 60 menit dalam satu hari lokal.
      */
     fun recordMurotalPlaybackDelta(
         deltaMs: Long,
@@ -374,67 +467,78 @@ class XpRepository private constructor(context: Context) {
                 emptyResult(db, getActiveAccountId(), "")
             }
         }
-        // Proteksi anti-manipulasi: satu tick normal tidak boleh melompat lebih dari 10 detik
         val safeDelta = deltaMs.coerceAtMost(10_000L)
         val localDate = getLocalDateKey(nowMillis)
-
         return synchronized(lock) {
             val db = dbHelper.writableDatabase
             val accountId = getActiveAccountId()
             ensureAccountRowExists(db, accountId)
+            recordMurotalPlaybackDeltaLocked(db, accountId, localDate, safeDelta, surahName, nowMillis)
+        }
+    }
 
-            var currentMs = 0L
-            var alreadyRewarded = false
-            db.rawQuery(
-                "SELECT listened_ms, rewarded FROM ${AdzkarunaDatabaseHelper.TABLE_MUROTAL_PROGRESS} WHERE account_id = ? AND local_date = ?",
-                arrayOf(accountId, localDate)
-            ).use { c ->
-                if (c.moveToFirst()) {
-                    currentMs = c.getLong(0)
-                    alreadyRewarded = c.getInt(1) == 1
-                }
+    private fun recordMurotalPlaybackDeltaLocked(
+        db: SQLiteDatabase,
+        accountId: String,
+        localDate: String,
+        safeDelta: Long,
+        surahName: String,
+        nowMillis: Long
+    ): XpAwardResult {
+        var currentMs = 0L
+        var alreadyRewarded = false
+        db.rawQuery(
+            "SELECT listened_ms, rewarded FROM ${AdzkarunaDatabaseHelper.TABLE_MUROTAL_PROGRESS} WHERE account_id = ? AND local_date = ?",
+            arrayOf(accountId, localDate)
+        ).use { c ->
+            if (c.moveToFirst()) {
+                currentMs = c.getLong(0)
+                alreadyRewarded = c.getInt(1) == 1
             }
+        }
 
-            val updatedMs = currentMs + safeDelta
-            db.execSQL(
-                """
-                INSERT INTO ${AdzkarunaDatabaseHelper.TABLE_MUROTAL_PROGRESS}(account_id, local_date, listened_ms, rewarded, updated_at)
-                VALUES(?, ?, ?, ?, ?)
-                ON CONFLICT(account_id, local_date) DO UPDATE SET
-                    listened_ms = excluded.listened_ms,
-                    updated_at = excluded.updated_at
-                """.trimIndent(),
-                arrayOf<Any>(accountId, localDate, updatedMs, if (alreadyRewarded) 1 else 0, nowMillis)
-            )
+        val updatedMs = currentMs + safeDelta
+        db.execSQL(
+            """
+            INSERT INTO ${AdzkarunaDatabaseHelper.TABLE_MUROTAL_PROGRESS}(account_id, local_date, listened_ms, rewarded, updated_at)
+            VALUES(?, ?, ?, ?, ?)
+            ON CONFLICT(account_id, local_date) DO UPDATE SET
+                listened_ms = excluded.listened_ms,
+                updated_at = excluded.updated_at
+            """.trimIndent(),
+            arrayOf<Any>(accountId, localDate, updatedMs, if (alreadyRewarded) 1 else 0, nowMillis)
+        )
 
-            if (!alreadyRewarded && updatedMs >= MUROTAL_TARGET_MS) {
-                val dedupKey = "murotal_60m_$localDate"
-                val res = executeXpTransaction(
-                    db = db,
-                    accountId = accountId,
-                    category = XpActivityCategory.MENDENGARKAN_MUROTAL,
+        if (!alreadyRewarded && updatedMs >= MUROTAL_TARGET_MS) {
+            val res = awardXPLocked(
+                db = db,
+                request = XpAwardRequest(
+                    userId = accountId,
+                    activityType = XpActivityCategory.MENDENGARKAN_MUROTAL,
+                    activityId = "murotal_60m",
                     activityName = "Murotal 60 Menit ($surahName)",
-                    xpAmount = MUROTAL_XP,
-                    localDate = localDate,
-                    timestamp = nowMillis,
-                    dedupKey = dedupKey,
-                    alreadyClaimedMessage = "Reward murotal hari ini sudah diperoleh."
-                ) {
-                    db.execSQL(
-                        "UPDATE ${AdzkarunaDatabaseHelper.TABLE_MUROTAL_PROGRESS} SET rewarded = 1 WHERE account_id = ? AND local_date = ?",
-                        arrayOf<Any>(accountId, localDate)
-                    )
-                }
-                res
-            } else {
-                _stateVersion.value++
-                emptyResult(db, accountId, "")
+                    activityDate = localDate,
+                    validationStatus = XpValidationStatus.AUTO_VERIFIED,
+                    source = XpTransactionSource.AUTOMATIC,
+                    dedupKey = "murotal_60m_$localDate"
+                ),
+                nowMillis = nowMillis,
+                alreadyClaimedMessage = "Aktivitas ini sudah tercatat sebelumnya."
+            ) { txDb, _ ->
+                txDb.execSQL(
+                    "UPDATE ${AdzkarunaDatabaseHelper.TABLE_MUROTAL_PROGRESS} SET rewarded = 1 WHERE account_id = ? AND local_date = ?",
+                    arrayOf<Any>(accountId, localDate)
+                )
             }
+            return res
+        } else {
+            _stateVersion.value++
+            return emptyResult(db, accountId, "")
         }
     }
 
     /**
-     * D. Membaca Hadits: +3 XP per hadits selesai, maks 5 hadits/hari, hadits sama 1x/hari.
+     * D. Membaca Hadits (Automatic XP): +3 XP per hadits selesai, maks 5 hadits/hari, hadits sama 1x/hari.
      */
     fun recordHaditsCompleted(
         haditsId: Int,
@@ -442,32 +546,37 @@ class XpRepository private constructor(context: Context) {
         nowMillis: Long = System.currentTimeMillis()
     ): XpAwardResult {
         val localDate = getLocalDateKey(nowMillis)
+        val accountId = getActiveAccountId()
         return synchronized(lock) {
             val db = dbHelper.writableDatabase
-            val accountId = getActiveAccountId()
             ensureAccountRowExists(db, accountId)
 
             val dedupKey = "hadits_${haditsId}_$localDate"
             if (hasTransactionByDedup(db, accountId, dedupKey)) {
-                return@synchronized emptyResult(db, accountId, "Hadits ini sudah selesai dibaca hari ini.")
+                return@synchronized emptyResult(db, accountId, "Aktivitas ini sudah tercatat sebelumnya.")
             }
 
             val countToday = getDailyActivityCount(db, accountId, localDate, XpActivityCategory.MEMBACA_HADITS.name)
-            val xpToGrant = if (countToday < HADITS_DAILY_CAP_COUNT) HADITS_XP else 0
+            val withinCap = countToday < policyConfig.haditsDailyCapCount
 
-            executeXpOrActivity(
+            awardXPLocked(
                 db = db,
-                accountId = accountId,
-                category = XpActivityCategory.MEMBACA_HADITS,
-                activityName = haditsTitle,
-                xpAmount = xpToGrant,
-                localDate = localDate,
-                timestamp = nowMillis,
-                dedupKey = dedupKey,
-                dailyCountKey = XpActivityCategory.MEMBACA_HADITS.name,
-                messageWhenNoXp = "Batas 5 hadits ber-XP hari ini telah tercapai."
-            ) {
-                db.execSQL(
+                request = XpAwardRequest(
+                    userId = accountId,
+                    activityType = XpActivityCategory.MEMBACA_HADITS,
+                    activityId = haditsId.toString(),
+                    activityName = haditsTitle,
+                    activityDate = localDate,
+                    validationStatus = if (withinCap) XpValidationStatus.AUTO_VERIFIED else XpValidationStatus.CAPPED,
+                    source = XpTransactionSource.AUTOMATIC,
+                    dedupKey = dedupKey
+                ),
+                nowMillis = nowMillis,
+                overrideZeroByCategoryCap = !withinCap,
+                alreadyClaimedMessage = "Aktivitas ini sudah tercatat sebelumnya.",
+                cappedMessage = "Batas 5 hadits ber-XP hari ini telah tercapai (bacaan tetap tercatat)."
+            ) { txDb, _ ->
+                txDb.execSQL(
                     """
                     INSERT INTO ${AdzkarunaDatabaseHelper.TABLE_HADITS_COMPLETED_ALL_TIME}(account_id, hadits_id, completion_count, last_completed_date)
                     VALUES(?, ?, 1, ?)
@@ -482,53 +591,51 @@ class XpRepository private constructor(context: Context) {
     }
 
     /**
-     * E. Dzikir Pagi: +5 XP setelah menyelesaikan seluruh rangkaian dzikir pagi, maks 1x/hari.
+     * E. Dzikir Pagi (Automatic XP via Scroll-to-Complete): +5 XP setelah seluruh rangkaian selesai, maks 1x/hari.
      */
     fun recordDzikirPagiCompleted(nowMillis: Long = System.currentTimeMillis()): XpAwardResult {
         val localDate = getLocalDateKey(nowMillis)
-        return synchronized(lock) {
-            val db = dbHelper.writableDatabase
-            val accountId = getActiveAccountId()
-            val dedupKey = "dzikir_pagi_$localDate"
-            executeXpTransaction(
-                db = db,
-                accountId = accountId,
-                category = XpActivityCategory.DZIKIR_PAGI,
+        val accountId = getActiveAccountId()
+        return awardXP(
+            request = XpAwardRequest(
+                userId = accountId,
+                activityType = XpActivityCategory.DZIKIR_PAGI,
+                activityId = "dzikir_pagi_session",
                 activityName = "Menyelesaikan Rangkaian Dzikir Pagi",
-                xpAmount = DZIKIR_PAGI_XP,
-                localDate = localDate,
-                timestamp = nowMillis,
-                dedupKey = dedupKey,
-                alreadyClaimedMessage = "XP Dzikir Pagi hari ini sudah diperoleh."
-            )
-        }
+                activityDate = localDate,
+                validationStatus = XpValidationStatus.AUTO_VERIFIED,
+                source = XpTransactionSource.AUTOMATIC,
+                dedupKey = "dzikir_pagi_$localDate"
+            ),
+            nowMillis = nowMillis,
+            alreadyClaimedMessage = "Aktivitas ini sudah tercatat sebelumnya."
+        )
     }
 
     /**
-     * F. Dzikir Petang: +5 XP setelah menyelesaikan seluruh rangkaian dzikir petang, maks 1x/hari.
+     * F. Dzikir Petang (Automatic XP via Scroll-to-Complete): +5 XP setelah seluruh rangkaian selesai, maks 1x/hari.
      */
     fun recordDzikirPetangCompleted(nowMillis: Long = System.currentTimeMillis()): XpAwardResult {
         val localDate = getLocalDateKey(nowMillis)
-        return synchronized(lock) {
-            val db = dbHelper.writableDatabase
-            val accountId = getActiveAccountId()
-            val dedupKey = "dzikir_petang_$localDate"
-            executeXpTransaction(
-                db = db,
-                accountId = accountId,
-                category = XpActivityCategory.DZIKIR_PETANG,
+        val accountId = getActiveAccountId()
+        return awardXP(
+            request = XpAwardRequest(
+                userId = accountId,
+                activityType = XpActivityCategory.DZIKIR_PETANG,
+                activityId = "dzikir_petang_session",
                 activityName = "Menyelesaikan Rangkaian Dzikir Petang",
-                xpAmount = DZIKIR_PETANG_XP,
-                localDate = localDate,
-                timestamp = nowMillis,
-                dedupKey = dedupKey,
-                alreadyClaimedMessage = "XP Dzikir Petang hari ini sudah diperoleh."
-            )
-        }
+                activityDate = localDate,
+                validationStatus = XpValidationStatus.AUTO_VERIFIED,
+                source = XpTransactionSource.AUTOMATIC,
+                dedupKey = "dzikir_petang_$localDate"
+            ),
+            nowMillis = nowMillis,
+            alreadyClaimedMessage = "Aktivitas ini sudah tercatat sebelumnya."
+        )
     }
 
     /**
-     * G. Membaca Sirah Nabawiyah: +5 XP per materi selesai, maks 2 materi/hari, materi sama 1x/hari.
+     * G. Membaca Sirah Nabawiyah (Automatic XP): +5 XP per materi selesai, maks 2 materi/hari, materi sama 1x/hari.
      */
     fun recordSirahCompleted(
         sirahId: String,
@@ -536,32 +643,37 @@ class XpRepository private constructor(context: Context) {
         nowMillis: Long = System.currentTimeMillis()
     ): XpAwardResult {
         val localDate = getLocalDateKey(nowMillis)
+        val accountId = getActiveAccountId()
         return synchronized(lock) {
             val db = dbHelper.writableDatabase
-            val accountId = getActiveAccountId()
             ensureAccountRowExists(db, accountId)
 
             val dedupKey = "sirah_${sirahId}_$localDate"
             if (hasTransactionByDedup(db, accountId, dedupKey)) {
-                return@synchronized emptyResult(db, accountId, "Materi sirah ini sudah diselesaikan hari ini.")
+                return@synchronized emptyResult(db, accountId, "Aktivitas ini sudah tercatat sebelumnya.")
             }
 
             val countToday = getDailyActivityCount(db, accountId, localDate, XpActivityCategory.MEMBACA_SIRAH.name)
-            val xpToGrant = if (countToday < SIRAH_DAILY_CAP_COUNT) SIRAH_XP else 0
+            val withinCap = countToday < policyConfig.sirahDailyCapCount
 
-            executeXpOrActivity(
+            awardXPLocked(
                 db = db,
-                accountId = accountId,
-                category = XpActivityCategory.MEMBACA_SIRAH,
-                activityName = sirahTitle,
-                xpAmount = xpToGrant,
-                localDate = localDate,
-                timestamp = nowMillis,
-                dedupKey = dedupKey,
-                dailyCountKey = XpActivityCategory.MEMBACA_SIRAH.name,
-                messageWhenNoXp = "Batas 2 materi sirah ber-XP hari ini telah tercapai."
-            ) {
-                db.execSQL(
+                request = XpAwardRequest(
+                    userId = accountId,
+                    activityType = XpActivityCategory.MEMBACA_SIRAH,
+                    activityId = sirahId,
+                    activityName = sirahTitle,
+                    activityDate = localDate,
+                    validationStatus = if (withinCap) XpValidationStatus.AUTO_VERIFIED else XpValidationStatus.CAPPED,
+                    source = XpTransactionSource.AUTOMATIC,
+                    dedupKey = dedupKey
+                ),
+                nowMillis = nowMillis,
+                overrideZeroByCategoryCap = !withinCap,
+                alreadyClaimedMessage = "Aktivitas ini sudah tercatat sebelumnya.",
+                cappedMessage = "Batas 2 materi sirah ber-XP hari ini telah tercapai (bacaan tetap tercatat)."
+            ) { txDb, _ ->
+                txDb.execSQL(
                     """
                     INSERT INTO ${AdzkarunaDatabaseHelper.TABLE_SIRAH_COMPLETED_ALL_TIME}(account_id, sirah_id, completion_count, last_completed_date)
                     VALUES(?, ?, 1, ?)
@@ -576,7 +688,7 @@ class XpRepository private constructor(context: Context) {
     }
 
     /**
-     * H. Report Ibadah: +5 XP saat laporan berhasil disimpan pertama kali pada hari lokal.
+     * H. Report Ibadah (Self-Report XP): +5 XP saat laporan berhasil disimpan pertama kali pada hari lokal.
      * Edit laporan tidak memberikan XP tambahan.
      */
     fun submitIbadahReport(
@@ -586,9 +698,9 @@ class XpRepository private constructor(context: Context) {
         nowMillis: Long = System.currentTimeMillis()
     ): XpAwardResult {
         val localDate = getLocalDateKey(nowMillis)
+        val accountId = getActiveAccountId()
         return synchronized(lock) {
             val db = dbHelper.writableDatabase
-            val accountId = getActiveAccountId()
             ensureAccountRowExists(db, accountId)
 
             val alreadySubmitted = hasIbadahReportForDate(db, accountId, localDate)
@@ -608,20 +720,23 @@ class XpRepository private constructor(context: Context) {
             if (alreadySubmitted) {
                 evaluateBadges(db, accountId, localDate, nowMillis)
                 _stateVersion.value++
-                return@synchronized emptyResult(db, accountId, "Laporan ibadah diperbarui (tanpa XP ganda).")
+                return@synchronized emptyResult(db, accountId, "Laporan ibadah diperbarui. Aktivitas ini sudah tercatat sebelumnya.")
             }
 
-            val dedupKey = "report_ibadah_$localDate"
-            executeXpTransaction(
+            awardXPLocked(
                 db = db,
-                accountId = accountId,
-                category = XpActivityCategory.REPORT_IBADAH,
-                activityName = "Mengirim Report Ibadah Harian",
-                xpAmount = REPORT_IBADAH_XP,
-                localDate = localDate,
-                timestamp = nowMillis,
-                dedupKey = dedupKey,
-                alreadyClaimedMessage = "XP Report Ibadah hari ini sudah diperoleh."
+                request = XpAwardRequest(
+                    userId = accountId,
+                    activityType = XpActivityCategory.REPORT_IBADAH,
+                    activityId = "report_ibadah_$localDate",
+                    activityName = "Mengirim Report Ibadah Harian",
+                    activityDate = localDate,
+                    validationStatus = XpValidationStatus.SELF_REPORT,
+                    source = XpTransactionSource.SELF_REPORT,
+                    dedupKey = "report_ibadah_$localDate"
+                ),
+                nowMillis = nowMillis,
+                alreadyClaimedMessage = "Aktivitas ini sudah tercatat sebelumnya."
             )
         }
     }
@@ -663,23 +778,22 @@ class XpRepository private constructor(context: Context) {
             }
         }
 
-        return synchronized(lock) {
-            val db = dbHelper.writableDatabase
-            val accountId = getActiveAccountId()
-            // Shared fasting dedupKey across Ramadhan, Ayamul Bidh, and Senin-Kamis so only 1 fasting reward is granted per day
-            val dedupKey = "puasa_daily_$localDate"
-            executeXpTransaction(
-                db = db,
-                accountId = accountId,
-                category = XpActivityCategory.PUASA_RAMADHAN,
+        val accountId = getActiveAccountId()
+        // Shared fasting dedupKey across Ramadhan, Ayamul Bidh, and Senin-Kamis so only 1 fasting reward is granted per day
+        return awardXP(
+            request = XpAwardRequest(
+                userId = accountId,
+                activityType = XpActivityCategory.PUASA_RAMADHAN,
+                activityId = "puasa_ramadhan_$localDate",
                 activityName = "Melaporkan Puasa Ramadhan (${resolvedDay.hijriFormatted})",
-                xpAmount = PUASA_XP,
-                localDate = localDate,
-                timestamp = nowMillis,
-                dedupKey = dedupKey,
-                alreadyClaimedMessage = "Reward puasa hari ini sudah diperoleh (maksimal 1 reward puasa per hari)."
-            )
-        }
+                activityDate = localDate,
+                validationStatus = XpValidationStatus.SELF_REPORT,
+                source = XpTransactionSource.SELF_REPORT,
+                dedupKey = "puasa_daily_$localDate"
+            ),
+            nowMillis = nowMillis,
+            alreadyClaimedMessage = "Aktivitas ini sudah tercatat sebelumnya."
+        )
     }
 
     /**
@@ -741,22 +855,21 @@ class XpRepository private constructor(context: Context) {
             "Melaporkan Puasa $dayLabel"
         }
 
-        return synchronized(lock) {
-            val db = dbHelper.writableDatabase
-            val accountId = getActiveAccountId()
-            val dedupKey = "puasa_daily_$localDate"
-            executeXpTransaction(
-                db = db,
-                accountId = accountId,
-                category = XpActivityCategory.PUASA_SUNNAH,
+        val accountId = getActiveAccountId()
+        return awardXP(
+            request = XpAwardRequest(
+                userId = accountId,
+                activityType = XpActivityCategory.PUASA_SUNNAH,
+                activityId = if (wantsAyyamulBidh) "ayyamul_bidh_$localDate" else "senin_kamis_$localDate",
                 activityName = label,
-                xpAmount = PUASA_XP,
-                localDate = localDate,
-                timestamp = nowMillis,
-                dedupKey = dedupKey,
-                alreadyClaimedMessage = "Reward puasa hari ini sudah diperoleh (maksimal 1 reward puasa per hari)."
-            )
-        }
+                activityDate = localDate,
+                validationStatus = XpValidationStatus.SELF_REPORT,
+                source = XpTransactionSource.SELF_REPORT,
+                dedupKey = "puasa_daily_$localDate"
+            ),
+            nowMillis = nowMillis,
+            alreadyClaimedMessage = "Aktivitas ini sudah tercatat sebelumnya."
+        )
     }
 
     fun resolveKhgtDay(localDate: String): KhgtCalendarDay? {
@@ -881,7 +994,7 @@ class XpRepository private constructor(context: Context) {
 
             val list = mutableListOf<XpTransaction>()
             db.rawQuery(
-                "SELECT id, account_id, activity_type, activity_name, xp_amount, local_date, timestamp, dedup_key FROM ${AdzkarunaDatabaseHelper.TABLE_XP_TRANSACTIONS} WHERE $where ORDER BY timestamp DESC LIMIT 300",
+                "SELECT id, account_id, activity_type, activity_id, activity_name, xp_amount, local_date, timestamp, dedup_key, validation_status, source FROM ${AdzkarunaDatabaseHelper.TABLE_XP_TRANSACTIONS} WHERE $where ORDER BY timestamp DESC LIMIT 300",
                 args.toTypedArray()
             ).use { c ->
                 while (c.moveToNext()) {
@@ -896,11 +1009,14 @@ class XpRepository private constructor(context: Context) {
                             id = c.getString(0),
                             accountId = c.getString(1),
                             category = category,
-                            activityName = c.getString(3),
-                            xpAmount = c.getInt(4),
-                            localDate = c.getString(5),
-                            timestamp = c.getLong(6),
-                            dedupKey = c.getString(7)
+                            activityId = c.getString(3) ?: "",
+                            activityName = c.getString(4),
+                            xpAmount = c.getInt(5),
+                            localDate = c.getString(6),
+                            timestamp = c.getLong(7),
+                            dedupKey = c.getString(8),
+                            validationStatus = c.getString(9) ?: XpValidationStatus.AUTO_VERIFIED.code,
+                            source = c.getString(10) ?: XpTransactionSource.AUTOMATIC.code
                         )
                     )
                 }
@@ -1027,51 +1143,190 @@ class XpRepository private constructor(context: Context) {
         }
     }
 
-    // ==================== CORE TRANSACTION ENGINE ====================
+    // ==================== CENTRALIZED XP TRANSACTION ENGINE ====================
 
-    private inline fun executeXpTransaction(
-        db: SQLiteDatabase,
-        accountId: String,
-        category: XpActivityCategory,
-        activityName: String,
-        xpAmount: Int,
-        localDate: String,
-        timestamp: Long,
-        dedupKey: String,
-        alreadyClaimedMessage: String,
-        onExtraWrites: () -> Unit = {}
+    /**
+     * Mesin transaksi XP terpusat Adzkaruna.
+     *
+     * Seluruh aktivitas otomatis maupun self-report wajib masuk melalui fungsi ini:
+     * 1. Validasi identitas akun & status aktivitas.
+     * 2. Nominal XP diambil langsung dari [policyConfig] (bukan dari payload UI/client).
+     * 3. Idempotency check (dedup_key unik per akun).
+     * 4. Rate limiter anti-burst + batas XP harian global ([XpPolicyConfig.dailyGlobalXpCap]).
+     * 5. Transaksi SQLite atomik (riwayat XP, audit log, streak, level 1–1000, dan badge).
+     */
+    fun awardXP(
+        request: XpAwardRequest,
+        nowMillis: Long = System.currentTimeMillis(),
+        subType: String? = null,
+        overrideZeroByCategoryCap: Boolean = false,
+        alreadyClaimedMessage: String = "Aktivitas ini sudah tercatat sebelumnya.",
+        cappedMessage: String = "Aktivitas tercatat. Batas perolehan XP harian telah tercapai.",
+        onExtraWrites: (SQLiteDatabase, Int) -> Unit = { _, _ -> }
     ): XpAwardResult {
+        return synchronized(lock) {
+            val db = dbHelper.writableDatabase
+            awardXPLocked(
+                db = db,
+                request = request,
+                nowMillis = nowMillis,
+                subType = subType,
+                overrideZeroByCategoryCap = overrideZeroByCategoryCap,
+                alreadyClaimedMessage = alreadyClaimedMessage,
+                cappedMessage = cappedMessage,
+                onExtraWrites = onExtraWrites
+            )
+        }
+    }
+
+    private fun awardXPLocked(
+        db: SQLiteDatabase,
+        request: XpAwardRequest,
+        nowMillis: Long,
+        subType: String? = null,
+        overrideZeroByCategoryCap: Boolean = false,
+        alreadyClaimedMessage: String = "Aktivitas ini sudah tercatat sebelumnya.",
+        cappedMessage: String = "Aktivitas tercatat. Batas perolehan XP harian telah tercapai.",
+        onExtraWrites: (SQLiteDatabase, Int) -> Unit = { _, _ -> }
+    ): XpAwardResult {
+        val accountId = request.userId.ifBlank { getActiveAccountId() }
         ensureAccountRowExists(db, accountId)
-        if (hasTransactionByDedup(db, accountId, dedupKey)) {
+
+        if (request.validationStatus == XpValidationStatus.REJECTED) {
+            logAuditLocked(
+                db = db,
+                accountId = accountId,
+                category = request.activityType,
+                activityId = request.activityId,
+                xpAmount = 0,
+                localDate = request.activityDate,
+                timestamp = nowMillis,
+                validationStatus = XpValidationStatus.REJECTED.code,
+                source = request.source.code,
+                note = "VALIDATION_REJECTED"
+            )
+            return emptyResult(db, accountId, "Aktivitas belum memenuhi syarat validasi XP.")
+        }
+
+        if (hasTransactionByDedup(db, accountId, request.dedupKey)) {
+            logAuditLocked(
+                db = db,
+                accountId = accountId,
+                category = request.activityType,
+                activityId = request.activityId,
+                xpAmount = 0,
+                localDate = request.activityDate,
+                timestamp = nowMillis,
+                validationStatus = "DUPLICATE_BLOCKED",
+                source = request.source.code,
+                note = request.dedupKey
+            )
             return emptyResult(db, accountId, alreadyClaimedMessage)
         }
+
+        // Rate limiting anti-abuse berbasis jendela waktu nyata per akun + kategori
+        val isRateLimited = isBurstRateLimitedLocked(accountId, request.activityType)
+        val todayXpTotal = sumXpSince(db, accountId, request.activityDate, exact = true)
+        val hitsGlobalDailyCap = !request.bypassDailyGlobalCap && todayXpTotal >= policyConfig.dailyGlobalXpCap
+
+        val officialUnitXp = policyConfig.officialXpFor(request.activityType, subType)
+        val effectiveXp = when {
+            overrideZeroByCategoryCap || hitsGlobalDailyCap || isRateLimited -> 0
+            else -> officialUnitXp.coerceAtMost((policyConfig.dailyGlobalXpCap - todayXpTotal.toInt()).coerceAtLeast(0))
+        }
+
+        val effectiveStatus = when {
+            effectiveXp > 0 -> request.validationStatus.code
+            isRateLimited -> "RATE_LIMITED"
+            else -> XpValidationStatus.CAPPED.code
+        }
+
+        val messageWhenZero = when {
+            isRateLimited -> "Aktivitas tercatat. Pemberian XP dijeda sementara untuk mencegah pengulangan terlalu cepat."
+            else -> cappedMessage
+        }
+
         return executeXpOrActivity(
             db = db,
             accountId = accountId,
-            category = category,
-            activityName = activityName,
-            xpAmount = xpAmount,
-            localDate = localDate,
-            timestamp = timestamp,
-            dedupKey = dedupKey,
-            dailyCountKey = category.name,
-            messageWhenNoXp = alreadyClaimedMessage,
+            category = request.activityType,
+            activityId = request.activityId,
+            activityName = request.activityName,
+            xpAmount = effectiveXp,
+            localDate = request.activityDate,
+            timestamp = nowMillis,
+            dedupKey = request.dedupKey,
+            dailyCountKey = request.dailyCountKey,
+            validationStatus = effectiveStatus,
+            source = request.source.code,
+            messageWhenNoXp = messageWhenZero,
             onExtraWrites = onExtraWrites
         )
+    }
+
+    private fun isBurstRateLimitedLocked(accountId: String, category: XpActivityCategory): Boolean {
+        val burstLimit = when (category) {
+            XpActivityCategory.MEMBACA_DOA -> policyConfig.maxDoaBurstInWindow
+            XpActivityCategory.MEMBACA_QURAN -> policyConfig.maxQuranVerseBurstInWindow
+            XpActivityCategory.MEMBACA_HADITS -> policyConfig.haditsDailyCapCount
+            XpActivityCategory.MEMBACA_SIRAH -> policyConfig.sirahDailyCapCount
+            else -> return false // Kategori lain sudah memiliki unique lock 1x/hari
+        }
+        val key = "${accountId}_${category.name}"
+        val queue = recentAwardTimesByCategory.getOrPut(key) { ArrayDeque() }
+        val wallNow = System.currentTimeMillis()
+        while (queue.isNotEmpty() && (wallNow - queue.first()) > policyConfig.burstWindowMs) {
+            queue.removeFirst()
+        }
+        if (queue.size >= burstLimit) {
+            return true
+        }
+        queue.addLast(wallNow)
+        return false
+    }
+
+    private fun logAuditLocked(
+        db: SQLiteDatabase,
+        accountId: String,
+        category: XpActivityCategory,
+        activityId: String,
+        xpAmount: Int,
+        localDate: String,
+        timestamp: Long,
+        validationStatus: String,
+        source: String,
+        note: String = ""
+    ) {
+        val cv = ContentValues().apply {
+            put("id", UUID.randomUUID().toString())
+            put("account_id", accountId)
+            put("activity_type", category.name)
+            put("activity_id", activityId)
+            put("xp_amount", xpAmount)
+            put("local_date", localDate)
+            put("timestamp", timestamp)
+            put("validation_status", validationStatus)
+            put("source", source)
+            put("note", note)
+        }
+        db.insert(AdzkarunaDatabaseHelper.TABLE_XP_AUDIT_LOG, null, cv)
     }
 
     private inline fun executeXpOrActivity(
         db: SQLiteDatabase,
         accountId: String,
         category: XpActivityCategory,
+        activityId: String,
         activityName: String,
         xpAmount: Int,
         localDate: String,
         timestamp: Long,
         dedupKey: String,
         dailyCountKey: String,
+        validationStatus: String,
+        source: String,
         messageWhenNoXp: String,
-        onExtraWrites: () -> Unit = {}
+        onExtraWrites: (SQLiteDatabase, Int) -> Unit = { _, _ -> }
     ): XpAwardResult {
         db.beginTransaction()
         try {
@@ -1087,11 +1342,14 @@ class XpRepository private constructor(context: Context) {
                     put("id", txId)
                     put("account_id", accountId)
                     put("activity_type", category.name)
+                    put("activity_id", activityId)
                     put("activity_name", activityName)
                     put("xp_amount", grantedXp)
                     put("local_date", localDate)
                     put("timestamp", timestamp)
                     put("dedup_key", dedupKey)
+                    put("validation_status", validationStatus)
+                    put("source", source)
                 }
                 val inserted = db.insertWithOnConflict(
                     AdzkarunaDatabaseHelper.TABLE_XP_TRANSACTIONS,
@@ -1101,15 +1359,27 @@ class XpRepository private constructor(context: Context) {
                 )
                 if (inserted == -1L) {
                     db.setTransactionSuccessful()
-                    return emptyResult(db, accountId, messageWhenNoXp)
+                    return emptyResult(db, accountId, "Aktivitas ini sudah tercatat sebelumnya.")
                 }
+                logAuditLocked(
+                    db = db,
+                    accountId = accountId,
+                    category = category,
+                    activityId = activityId,
+                    xpAmount = grantedXp,
+                    localDate = localDate,
+                    timestamp = timestamp,
+                    validationStatus = validationStatus,
+                    source = source,
+                    note = dedupKey
+                )
             } else {
                 db.setTransactionSuccessful()
-                return emptyResult(db, accountId, messageWhenNoXp)
+                return emptyResult(db, accountId, "Aktivitas ini sudah tercatat sebelumnya.")
             }
 
             // Extra repository state writes (e.g., all-time counters)
-            onExtraWrites()
+            onExtraWrites(db, grantedXp)
 
             // Daily activity log & Streak evaluation
             val alreadyActiveToday = hasQualifyingActivityOnDate(db, accountId, localDate)
@@ -1148,18 +1418,29 @@ class XpRepository private constructor(context: Context) {
             _stateVersion.value++
 
             val newLevel = LevelCalculator.calculateLevel(newTotalXp)
-            val msg = if (grantedXp > 0) "+$grantedXp XP • $activityName" else messageWhenNoXp
+            val alreadyNotifiedLevel = lastNotifiedLevelByAccount[accountId] ?: prevLevel
+            val levelIncreased = newLevel > prevLevel && newLevel > alreadyNotifiedLevel
+            if (levelIncreased) {
+                lastNotifiedLevelByAccount[accountId] = newLevel
+            }
+            val msg = when {
+                levelIncreased -> "MasyaAllah! Kamu berhasil naik ke Level $newLevel!"
+                newBadges.isNotEmpty() -> "Achievement terbuka! Kamu mendapatkan badge baru."
+                grantedXp > 0 -> "Aktivitas tercatat dengan baik."
+                else -> messageWhenNoXp
+            }
             val result = XpAwardResult(
                 awarded = grantedXp > 0,
                 xpGained = grantedXp,
                 newTotalXp = newTotalXp,
                 previousLevel = prevLevel,
                 newLevel = newLevel,
-                leveledUp = newLevel > prevLevel,
+                leveledUp = levelIncreased,
                 newlyUnlockedBadges = newBadges,
                 message = msg
             )
-            if (result.awarded || result.leveledUp || result.newlyUnlockedBadges.isNotEmpty()) {
+            // Silent XP tracking: hanya pancarkan event UI untuk Level Up atau Badge terbuka
+            if (result.leveledUp || result.newlyUnlockedBadges.isNotEmpty()) {
                 _awardEvents.tryEmit(result)
             }
             return result
@@ -1226,7 +1507,7 @@ class XpRepository private constructor(context: Context) {
         if (sourceAccountId == targetAccountId) return
         // Copy transactions from source that do not collide on dedup_key
         db.rawQuery(
-            "SELECT activity_type, activity_name, xp_amount, local_date, timestamp, dedup_key FROM ${AdzkarunaDatabaseHelper.TABLE_XP_TRANSACTIONS} WHERE account_id = ?",
+            "SELECT activity_type, activity_id, activity_name, xp_amount, local_date, timestamp, dedup_key, validation_status, source FROM ${AdzkarunaDatabaseHelper.TABLE_XP_TRANSACTIONS} WHERE account_id = ?",
             arrayOf(sourceAccountId)
         ).use { c ->
             while (c.moveToNext()) {
@@ -1234,11 +1515,14 @@ class XpRepository private constructor(context: Context) {
                     put("id", UUID.randomUUID().toString())
                     put("account_id", targetAccountId)
                     put("activity_type", c.getString(0))
-                    put("activity_name", c.getString(1))
-                    put("xp_amount", c.getInt(2))
-                    put("local_date", c.getString(3))
-                    put("timestamp", c.getLong(4))
-                    put("dedup_key", c.getString(5))
+                    put("activity_id", c.getString(1) ?: "")
+                    put("activity_name", c.getString(2))
+                    put("xp_amount", c.getInt(3))
+                    put("local_date", c.getString(4))
+                    put("timestamp", c.getLong(5))
+                    put("dedup_key", c.getString(6))
+                    put("validation_status", c.getString(7) ?: XpValidationStatus.AUTO_VERIFIED.code)
+                    put("source", c.getString(8) ?: XpTransactionSource.AUTOMATIC.code)
                 }
                 db.insertWithOnConflict(AdzkarunaDatabaseHelper.TABLE_XP_TRANSACTIONS, null, cv, SQLiteDatabase.CONFLICT_IGNORE)
             }

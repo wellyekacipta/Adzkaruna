@@ -120,24 +120,13 @@ fun HomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
-    var pendingXpBanner by remember { mutableStateOf<XpAwardResult?>(null) }
     var pendingXpCelebration by remember { mutableStateOf<XpAwardResult?>(null) }
 
     LaunchedEffect(xpRepo) {
         xpRepo.awardEvents.collect { res ->
             if (res.leveledUp || res.newlyUnlockedBadges.isNotEmpty()) {
-                pendingXpBanner = null
                 pendingXpCelebration = res
-            } else if (res.awarded) {
-                pendingXpBanner = res
             }
-        }
-    }
-
-    LaunchedEffect(pendingXpBanner) {
-        if (pendingXpBanner != null) {
-            delay(2800)
-            pendingXpBanner = null
         }
     }
 
@@ -1503,20 +1492,9 @@ fun HomeScreen(
                     } // End Scaffold
                 } // End ActiveSubScreen.NONE
             } // End when (activeSubScreen)
-
-            // Floating Popup: XP Berhasil Diperoleh (mengikuti tema global)
-            XpEarnedToastBanner(
-                awardResult = pendingXpBanner,
-                onDismiss = { pendingXpBanner = null },
-                onOpenXpScreen = { activeSubScreen = ActiveSubScreen.XP_ACHIEVEMENTS },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 8.dp)
-            )
         } // End Root Box
 
-        // Popup Modal: Level Up & Badge Unlocked (mengikuti tema global)
+        // Popup Modal: Hanya tampil saat Level Up atau Badge Terbuka (Silent XP tanpa toast XP biasa)
         pendingXpCelebration?.let { celebration ->
             XpCelebrationDialog(
                 awardResult = celebration,

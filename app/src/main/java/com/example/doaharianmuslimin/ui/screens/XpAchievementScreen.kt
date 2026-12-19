@@ -1254,8 +1254,9 @@ private fun XpHistoryItemCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(3.dp))
+                val sourceLabel = if (tx.source == "SELF_REPORT") "Laporan Mandiri" else "Otomatis"
                 Text(
-                    text = "$dateStr • $timeStr",
+                    text = "$dateStr • $timeStr • $sourceLabel",
                     fontSize = 10.5.sp,
                     color = scheme.onSurfaceVariant
                 )

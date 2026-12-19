@@ -1,19 +1,11 @@
 package com.example.doaharianmuslimin.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.*
@@ -26,107 +18,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.doaharianmuslimin.data.model.BadgeProgressState
 import com.example.doaharianmuslimin.data.model.XpAwardResult
 import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
-import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * Popup Banner XP Berhasil Diperoleh (mengikuti global MaterialTheme.colorScheme).
- */
-@Composable
-fun XpEarnedToastBanner(
-    awardResult: XpAwardResult?,
-    onDismiss: () -> Unit,
-    onOpenXpScreen: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val tokens = rememberXpThemeTokens()
-    val scheme = MaterialTheme.colorScheme
-
-    AnimatedVisibility(
-        visible = awardResult != null && awardResult.awarded && !awardResult.leveledUp && awardResult.newlyUnlockedBadges.isEmpty(),
-        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
-        modifier = modifier
-    ) {
-        awardResult?.let { res ->
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = scheme.surface,
-                tonalElevation = 6.dp,
-                shadowElevation = 6.dp,
-                border = BorderStroke(1.dp, tokens.xpBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable {
-                        onDismiss()
-                        onOpenXpScreen()
-                    }
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = tokens.xpContainer,
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Bolt,
-                                contentDescription = null,
-                                tint = tokens.xpAccent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "+${res.xpGained} XP Diperoleh!",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = tokens.xpAccent
-                        )
-                        Text(
-                            text = res.message.substringAfter("• ").ifBlank { "Aktivitas ibadah tercatat" },
-                            fontSize = 11.5.sp,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Tutup",
-                            tint = scheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
  * Popup Modal untuk Level Up dan Badge Unlocked (sepenuhnya mengikuti tema global).
+ * Tidak menampilkan notifikasi XP biasa agar pengalaman ibadah tetap tenang.
  */
 @Composable
 fun XpCelebrationDialog(
@@ -136,9 +39,10 @@ fun XpCelebrationDialog(
 ) {
     val tokens = rememberXpThemeTokens()
     val scheme = MaterialTheme.colorScheme
-    val nf = remember { NumberFormat.getIntegerInstance(Locale.forLanguageTag("id-ID")) }
     val hasBadge = awardResult.newlyUnlockedBadges.isNotEmpty()
     val isLevelUp = awardResult.leveledUp
+
+    if (!isLevelUp && !hasBadge) return
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -165,11 +69,11 @@ fun XpCelebrationDialog(
         title = {
             Text(
                 text = when {
-                    isLevelUp && hasBadge -> "Naik Level & Badge Terbuka!"
-                    isLevelUp -> if (awardResult.newLevel >= 1000) "Selamat! LEVEL MAX!" else "Naik ke Level ${awardResult.newLevel}!"
-                    else -> "Badge Baru Terbuka!"
+                    isLevelUp && hasBadge -> "MasyaAllah! Naik Level & Achievement Terbuka!"
+                    isLevelUp -> if (awardResult.newLevel >= 1000) "MasyaAllah! Level 1.000 Tercapai!" else "MasyaAllah! Kamu berhasil naik ke Level ${awardResult.newLevel}!"
+                    else -> "Achievement Terbuka!"
                 },
-                fontSize = 17.sp,
+                fontSize = 16.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
                 textAlign = TextAlign.Center,
@@ -182,29 +86,20 @@ fun XpCelebrationDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (awardResult.awarded) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = tokens.xpContainer,
-                        border = BorderStroke(1.dp, tokens.xpBorder)
-                    ) {
-                        Text(
-                            text = "+${awardResult.xpGained} XP • Total ${nf.format(awardResult.newTotalXp)} XP",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = tokens.xpAccent,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-
                 if (isLevelUp) {
                     Text(
                         text = if (awardResult.newLevel >= 1000) {
-                            "Anda telah mencapai Level 1.000 (LEVEL MAX). Terus istiqamah mengumpulkan amal dan XP!"
+                            "Anda telah mencapai Level 1.000 (LEVEL MAX). Terus istiqamah dalam ibadah harian."
                         } else {
-                            "Anda naik dari Level ${awardResult.previousLevel} ke Level ${awardResult.newLevel}."
+                            "Selamat atas konsistensi ibadahmu dari Level ${awardResult.previousLevel} ke Level ${awardResult.newLevel}."
                         },
+                        fontSize = 12.5.sp,
+                        color = scheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                } else if (hasBadge) {
+                    Text(
+                        text = "Achievement terbuka! Kamu mendapatkan badge baru.",
                         fontSize = 12.5.sp,
                         color = scheme.onSurfaceVariant,
                         textAlign = TextAlign.Center

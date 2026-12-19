@@ -66,6 +66,7 @@ import com.example.doaharianmuslimin.ui.theme.AccentGold
 import com.example.doaharianmuslimin.ui.theme.XpThemeTokens
 import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
 import com.example.doaharianmuslimin.ui.theme.topAppBarColor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -227,13 +228,17 @@ fun TasbihScreen(
         if (!wasSessionAllDone && nowSessionAllDone) {
             if (waktu == DzikirWaktu.PAGI) {
                 trackerRepo.setDzikirChecked(latestTodayKey, "pagi", true)
-                xpRepo.recordDzikirPagiCompleted()
+                coroutineScope.launch(Dispatchers.IO) {
+                    xpRepo.recordDzikirPagiCompleted()
+                }
                 coroutineScope.launch {
                     snackbarHostState.showSnackbar("Alhamdulillah, Dzikir Pagi telah selesai hari ini.")
                 }
             } else {
                 trackerRepo.setDzikirChecked(latestTodayKey, "petang", true)
-                xpRepo.recordDzikirPetangCompleted()
+                coroutineScope.launch(Dispatchers.IO) {
+                    xpRepo.recordDzikirPetangCompleted()
+                }
                 coroutineScope.launch {
                     snackbarHostState.showSnackbar("Alhamdulillah, Dzikir Petang telah selesai hari ini.")
                 }
@@ -628,18 +633,20 @@ private fun DzikirProgressHeaderCard(
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = xpTokens.xpContainer,
-                    border = BorderStroke(0.8.dp, xpTokens.xpBorder)
-                ) {
-                    Text(
-                        text = if (isCompleted) "Selesai +5 XP ✓" else "+5 XP",
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = xpTokens.xpAccent,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
+                if (isCompleted) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = scheme.primaryContainer.copy(alpha = 0.6f),
+                        border = BorderStroke(0.8.dp, scheme.primary.copy(alpha = 0.4f))
+                    ) {
+                        Text(
+                            text = "Selesai ✓",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
 
@@ -969,7 +976,7 @@ private fun DzikirSessionFooterCard(
             )
             Text(
                 text = if (allItemsDone) {
-                    "Seluruh $totalCount bacaan telah selesai hari ini (+5 XP) dan tercatat di Kalender Capaian Dzikir."
+                    "Seluruh $totalCount bacaan telah selesai hari ini dan tercatat di Kalender Capaian Dzikir."
                 } else {
                     "Masih ada $unreadCount bacaan yang belum selesai. Gulir melewati bacaan tersebut untuk menyelesaikannya."
                 },

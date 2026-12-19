@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -12,16 +13,17 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,6 +32,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import com.example.doaharianmuslimin.data.DzikirScrollSessionTracker
+import com.example.doaharianmuslimin.data.DzikirViewportItem
 import com.example.doaharianmuslimin.ui.theme.topAppBarColor
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,8 +44,11 @@ import com.example.doaharianmuslimin.data.model.Hadits
 import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
 import com.example.doaharianmuslimin.ui.theme.UthmanicFontFamily
-import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -239,12 +246,11 @@ fun HaditsScreen(
                 }
             }
 
-            val xpTokens = rememberXpThemeTokens()
-            // Daily Hadits XP Progress Banner
+            // Daily Hadits Reading Progress Banner
             Surface(
-                color = xpTokens.xpContainer,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
                 shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, xpTokens.xpBorder),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 4.dp)
@@ -263,16 +269,96 @@ fun HaditsScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "${completedHaditsIds.size.coerceAtMost(XpRepository.HADITS_DAILY_CAP_COUNT)} / ${XpRepository.HADITS_DAILY_CAP_COUNT} (+3 XP/hadits)",
+                        text = "${completedHaditsIds.size.coerceAtMost(XpRepository.HADITS_DAILY_CAP_COUNT)} / ${XpRepository.HADITS_DAILY_CAP_COUNT} hadits",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = xpTokens.xpAccent
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
 
-            // List Hadits
+            val listState = rememberLazyListState()
+            val orderedHaditsIds = remember(filteredHadits) { filteredHadits.map { it.id.toString() } }
+            val completedIdStrings = remember(completedHaditsIds) { completedHaditsIds.map { it.toString() }.toSet() }
+            val latestCompletedStrings by rememberUpdatedState(completedIdStrings)
+            val haditsScrollTracker = remember(selectedCategory, searchQuery) {
+                DzikirScrollSessionTracker(
+                    initialCompletedIds = completedIdStrings,
+                    minReadDwellMs = 2000L,
+                    minCompletionCooldownMs = 1500L
+                )
+            }
+            var activeReadingHaditsId by remember(selectedCategory, searchQuery) {
+                mutableStateOf(orderedHaditsIds.firstOrNull { it !in completedIdStrings })
+            }
+
+            LaunchedEffect(completedIdStrings) {
+                haditsScrollTracker.syncPersistedCompleted(completedIdStrings)
+            }
+
+            // Selesaikan kartu hadits terakhir jika pengguna menetap membaca di bagian paling bawah daftar
+            LaunchedEffect(activeReadingHaditsId, listState.canScrollForward, filteredHadits) {
+                val targetId = activeReadingHaditsId ?: return@LaunchedEffect
+                if (!listState.canScrollForward && targetId !in latestCompletedStrings) {
+                    delay(4000L)
+                    val stillVisible = listState.layoutInfo.visibleItemsInfo.any { info ->
+                        filteredHadits.getOrNull(info.index)?.id?.toString() == targetId
+                    }
+                    if (stillVisible && targetId !in latestCompletedStrings) {
+                        val h = filteredHadits.find { it.id.toString() == targetId }
+                        if (h != null) {
+                            withContext(Dispatchers.IO) {
+                                xpRepo.recordHaditsCompleted(h.id, h.title)
+                            }
+                        }
+                    }
+                }
+            }
+
+            LaunchedEffect(filteredHadits, listState) {
+                snapshotFlow {
+                    val info = listState.layoutInfo
+                    Triple(
+                        listState.firstVisibleItemIndex,
+                        listState.firstVisibleItemScrollOffset,
+                        info.visibleItemsInfo.mapNotNull { itemInfo ->
+                            val hadits = filteredHadits.getOrNull(itemInfo.index) ?: return@mapNotNull null
+                            DzikirViewportItem(
+                                id = hadits.id.toString(),
+                                index = itemInfo.index,
+                                topPx = itemInfo.offset,
+                                heightPx = itemInfo.size
+                            )
+                        } to Pair(info.viewportStartOffset, info.viewportEndOffset)
+                    )
+                }
+                    .distinctUntilChanged()
+                    .collect { (firstIdx, firstOffset, viewportPair) ->
+                        val (visibleItems, bounds) = viewportPair
+                        val eval = haditsScrollTracker.evaluate(
+                            orderedIds = orderedHaditsIds,
+                            completedIds = latestCompletedStrings,
+                            visibleItems = visibleItems,
+                            firstVisibleItemIndex = firstIdx,
+                            firstVisibleItemScrollOffset = firstOffset,
+                            viewportStartOffset = bounds.first,
+                            viewportEndOffset = bounds.second,
+                            nowMs = SystemClock.elapsedRealtime()
+                        )
+                        activeReadingHaditsId = eval.activeReadingItemId
+                        val finishedId = eval.newlyCompletedItemId?.toIntOrNull()
+                        val finishedHadits = filteredHadits.find { it.id == finishedId }
+                        if (finishedHadits != null) {
+                            withContext(Dispatchers.IO) {
+                                xpRepo.recordHaditsCompleted(finishedHadits.id, finishedHadits.title)
+                            }
+                        }
+                    }
+            }
+
+            // List Hadits (Scroll-to-Complete otomatis setelah dwell membaca)
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 14.dp),
@@ -281,18 +367,33 @@ fun HaditsScreen(
             ) {
                 items(filteredHadits, key = { it.id }) { hadits ->
                     val isCompletedToday = completedHaditsIds.contains(hadits.id)
+                    val isCurrentlyReading = activeReadingHaditsId == hadits.id.toString() && !isCompletedToday
                     HaditsCardItem(
                         hadits = hadits,
                         isCompletedToday = isCompletedToday,
-                        onMarkComplete = {
-                            val res = xpRepo.recordHaditsCompleted(hadits.id, hadits.title)
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar(res.message)
-                            }
-                        },
+                        isCurrentlyReading = isCurrentlyReading,
                         onCopy = { copyHaditsToClipboard(hadits) },
                         onShare = { shareHadits(hadits) }
                     )
+                }
+
+                if (filteredHadits.isNotEmpty()) {
+                    item(key = "hadits_scroll_footer") {
+                        Box(
+                            modifier = Modifier
+                                .fillParentMaxHeight(0.65f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            Text(
+                                text = "Gulir hingga akhir bacaan hadits untuk mencatat penyelesaian otomatis.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(top = 12.dp)
+                            )
+                        }
+                    }
                 }
 
                 if (filteredHadits.isEmpty()) {
@@ -320,7 +421,7 @@ fun HaditsScreen(
 private fun HaditsCardItem(
     hadits: Hadits,
     isCompletedToday: Boolean,
-    onMarkComplete: () -> Unit,
+    isCurrentlyReading: Boolean,
     onCopy: () -> Unit,
     onShare: () -> Unit
 ) {
@@ -449,36 +550,58 @@ private fun HaditsCardItem(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            val xpTokens = rememberXpThemeTokens()
-            // Action Buttons (Selesai +3 XP, Salin & Bagikan)
+            // Indikator Status Otomatis (Selesai otomatis saat membaca & menggulir, Salin & Bagikan)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FilledTonalButton(
-                    onClick = onMarkComplete,
-                    enabled = !isCompletedToday,
+                Surface(
                     shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = if (isCompletedToday) xpTokens.xpContainer else xpTokens.xpAccentSoft,
-                        contentColor = if (isCompletedToday) xpTokens.xpAccent else Color.White,
-                        disabledContainerColor = xpTokens.xpContainer,
-                        disabledContentColor = xpTokens.xpAccent
+                    color = when {
+                        isCompletedToday -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        isCurrentlyReading -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            isCompletedToday -> MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                            isCurrentlyReading -> MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                            else -> Color.Transparent
+                        }
                     )
                 ) {
-                    Icon(
-                        imageVector = if (isCompletedToday) Icons.Default.CheckCircle else Icons.Default.TaskAlt,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (isCompletedToday) "Selesai Hari Ini ✓" else "Selesai Baca (+3 XP)",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (isCompletedToday) Icons.Default.CheckCircle else Icons.AutoMirrored.Filled.MenuBook,
+                            contentDescription = null,
+                            tint = when {
+                                isCompletedToday -> MaterialTheme.colorScheme.primary
+                                isCurrentlyReading -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = when {
+                                isCompletedToday -> "Selesai Hari Ini ✓"
+                                isCurrentlyReading -> "Sedang dibaca..."
+                                else -> "Belum dibaca"
+                            },
+                            fontSize = 11.5.sp,
+                            fontWeight = if (isCompletedToday || isCurrentlyReading) FontWeight.Bold else FontWeight.Medium,
+                            color = when {
+                                isCompletedToday -> MaterialTheme.colorScheme.primary
+                                isCurrentlyReading -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {

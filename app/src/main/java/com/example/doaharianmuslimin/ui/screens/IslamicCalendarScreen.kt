@@ -33,7 +33,6 @@ import com.example.doaharianmuslimin.data.model.KhgtMonthCalendar
 import com.example.doaharianmuslimin.data.model.KhgtRamadanCountdown
 import com.example.doaharianmuslimin.data.model.KhgtTodayData
 import com.example.doaharianmuslimin.ui.theme.AccentGold
-import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
 import com.example.doaharianmuslimin.ui.theme.topAppBarColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -700,7 +699,6 @@ fun IslamicCalendarScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    val xpTokens = rememberXpThemeTokens()
                     puasaOptions.forEach { type ->
                         val xpEligible = when (type) {
                             "Puasa Ramadhan" -> isRamadanPeriod
@@ -715,28 +713,30 @@ fun IslamicCalendarScreen(
                             else -> true
                         }
                         val statusBadge = when (type) {
-                            "Puasa Ramadhan" -> if (isRamadanPeriod) "+10 XP" else "Hanya Ramadhan"
-                            "Puasa Ayyamul Bidh" -> if (isAyyamulBidhToday) "+10 XP" else "Tgl 13-15 H"
-                            "Puasa Senin - Kamis" -> if (isSeninKamisToday) "+10 XP" else "Senin / Kamis"
-                            else -> "0 XP"
+                            "Puasa Ramadhan" -> if (isRamadanPeriod) "Aktif Ramadhan" else "Hanya Ramadhan"
+                            "Puasa Ayyamul Bidh" -> if (isAyyamulBidhToday) "Jadwal Hari Ini" else "Tgl 13-15 H"
+                            "Puasa Senin - Kamis" -> if (isSeninKamisToday) "Jadwal Hari Ini" else "Senin / Kamis"
+                            else -> "Catatan"
                         }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (xpEligible) xpTokens.xpContainer
+                            color = if (xpEligible) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (enabledOption) 0.5f else 0.25f),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(enabled = enabledOption) {
                                     trackerRepo.setPuasaChecked(todayKey, true, type)
-                                    val xpRes = when (type) {
-                                        "Puasa Ramadhan" -> xpRepo.recordPuasaRamadhan(todayKhgt)
-                                        "Puasa Ayyamul Bidh", "Puasa Senin - Kamis" -> xpRepo.recordPuasaSunnah(type, todayKhgt)
-                                        else -> null
-                                    }
                                     prayerCheckinRefreshKey++
                                     showPuasaDialog = false
+                                    coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                        when (type) {
+                                            "Puasa Ramadhan" -> xpRepo.recordPuasaRamadhan(todayKhgt)
+                                            "Puasa Ayyamul Bidh", "Puasa Senin - Kamis" -> xpRepo.recordPuasaSunnah(type, todayKhgt)
+                                            else -> null
+                                        }
+                                    }
                                     coroutineScope.launch {
-                                        snackbarHostState.showSnackbar(xpRes?.message ?: "$type berhasil dicatat")
+                                        snackbarHostState.showSnackbar("$type berhasil dicatat hari ini.")
                                     }
                                 }
                         ) {
@@ -757,7 +757,7 @@ fun IslamicCalendarScreen(
                                     text = statusBadge,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (xpEligible) xpTokens.xpAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (xpEligible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }

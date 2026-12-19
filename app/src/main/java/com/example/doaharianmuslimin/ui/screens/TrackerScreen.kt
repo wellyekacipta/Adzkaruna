@@ -45,7 +45,6 @@ import com.example.doaharianmuslimin.data.model.PrayerCheckItem
 import com.example.doaharianmuslimin.data.model.PrayerCheckStatus
 import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
-import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -397,10 +396,10 @@ fun TrackerScreen(
                             else -> false
                         }
                         val statusBadge = when (type) {
-                            "Puasa Ramadhan" -> if (isRamadanPeriod) "+10 XP (Aktif)" else "Hanya saat Ramadhan"
-                            "Puasa Ayyamul Bidh" -> if (isAyyamulBidhToday) "+10 XP (Jadwal Hari Ini)" else "Bukan tanggal 13-15 H"
-                            "Puasa Senin - Kamis" -> if (isSeninKamisToday) "+10 XP (Jadwal Hari Ini)" else "Hanya Senin / Kamis"
-                            else -> "Catatan mandiri (0 XP)"
+                            "Puasa Ramadhan" -> if (isRamadanPeriod) "Aktif Ramadhan" else "Hanya saat Ramadhan"
+                            "Puasa Ayyamul Bidh" -> if (isAyyamulBidhToday) "Jadwal Hari Ini" else "Bukan tanggal 13-15 H"
+                            "Puasa Senin - Kamis" -> if (isSeninKamisToday) "Jadwal Hari Ini" else "Hanya Senin / Kamis"
+                            else -> "Catatan mandiri"
                         }
                         val enabledOption = when (type) {
                             "Puasa Ramadhan" -> isRamadanPeriod
@@ -408,10 +407,9 @@ fun TrackerScreen(
                             "Puasa Senin - Kamis" -> isSeninKamisToday
                             else -> true
                         }
-                        val xpTokens = rememberXpThemeTokens()
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (xpEligible) xpTokens.xpContainer
+                            color = if (xpEligible) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                             else if (enabledOption) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
                             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                             modifier = Modifier
@@ -419,15 +417,17 @@ fun TrackerScreen(
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable(enabled = enabledOption) {
                                     repository.setPuasaChecked(todayKey, true, type)
-                                    val xpRes = when (type) {
-                                        "Puasa Ramadhan" -> xpRepo.recordPuasaRamadhan(todayKhgt)
-                                        "Puasa Ayyamul Bidh", "Puasa Senin - Kamis" -> xpRepo.recordPuasaSunnah(type, todayKhgt)
-                                        else -> null
-                                    }
                                     refreshKey++
                                     showPuasaDialog = false
+                                    coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                        when (type) {
+                                            "Puasa Ramadhan" -> xpRepo.recordPuasaRamadhan(todayKhgt)
+                                            "Puasa Ayyamul Bidh", "Puasa Senin - Kamis" -> xpRepo.recordPuasaSunnah(type, todayKhgt)
+                                            else -> null
+                                        }
+                                    }
                                     coroutineScope.launch {
-                                        snackbarHostState.showSnackbar(xpRes?.message ?: "$type berhasil dicatat")
+                                        snackbarHostState.showSnackbar("$type berhasil dicatat hari ini.")
                                     }
                                 }
                         ) {
@@ -448,7 +448,7 @@ fun TrackerScreen(
                                     text = statusBadge,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (xpEligible) xpTokens.xpAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (xpEligible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -1028,11 +1028,10 @@ private fun ReportIbadahTabContent(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        val xpTokens = rememberXpThemeTokens()
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = xpTokens.xpContainer,
-            border = BorderStroke(1.dp, xpTokens.xpBorder),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
@@ -1049,20 +1048,20 @@ private fun ReportIbadahTabContent(
                     )
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = xpTokens.xpAccent.copy(alpha = 0.16f)
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                     ) {
                         Text(
-                            text = if (alreadySubmitted) "Terkirim ✓" else "+5 XP",
+                            text = if (alreadySubmitted) "Terkirim ✓" else "Harian",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = xpTokens.xpAccent,
+                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Laporan ini adalah pencatatan mandiri untuk muhasabah harian Anda. Mengedit laporan setelah dikirim tidak menambah XP ganda.",
+                    text = "Laporan ini adalah pencatatan mandiri untuk muhasabah harian Anda.",
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1111,18 +1110,18 @@ private fun ReportIbadahTabContent(
                 Button(
                     onClick = {
                         val summary = "Sholat $donePrayersCount/5, Tilawah $todayPages hal"
-                        val res = xpRepo.submitIbadahReport(
+                        xpRepo.submitIbadahReport(
                             subuhOnTime = isSubuhOnTime,
                             summaryText = summary,
                             noteText = noteInput.trim()
                         )
-                        onReportSubmitted(res.message)
+                        onReportSubmitted("Laporan ibadah berhasil disimpan.")
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = xpTokens.xpAccent,
-                        contentColor = if (xpTokens.isDark) Color(0xFF1A0F2E) else Color.White
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     )
                 ) {
                     Icon(
@@ -1132,7 +1131,7 @@ private fun ReportIbadahTabContent(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (alreadySubmitted) "Simpan Perubahan Laporan" else "Kirim Report Ibadah (+5 XP)",
+                        text = if (alreadySubmitted) "Simpan Perubahan Laporan" else "Kirim Report Ibadah",
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp
                     )
@@ -1788,7 +1787,7 @@ private fun KalenderIslamTabContent(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Laporkan puasa Ramadhan, Ayyamul Bidh, atau Senin-Kamis sesuai kalender untuk meraih +10 XP (maks. 1 reward puasa/hari).",
+                    text = "Laporkan puasa Ramadhan, Ayyamul Bidh, atau Senin-Kamis sesuai jadwal kalender Hijriah yang berlaku.",
                     fontSize = 12.sp,
                     color = Color(0xFF5D4037)
                 )

@@ -22,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 
@@ -267,10 +268,14 @@ object MurotalPlayerManager {
                         ) {
                             val countedMs = minOf(wallDelta, posDelta)
                             appContext?.let { ctx ->
-                                XpRepository.getInstance(ctx).recordMurotalPlaybackDelta(
-                                    deltaMs = countedMs,
-                                    surahName = currentSurah.name
-                                )
+                                withContext(Dispatchers.IO) {
+                                    XpRepository.getInstance(ctx).recordMurotalSegmentPlayback(
+                                        surahNumber = currentSurah.number,
+                                        surahName = currentSurah.name,
+                                        positionMs = pos,
+                                        deltaMs = countedMs
+                                    )
+                                }
                             }
                         }
 

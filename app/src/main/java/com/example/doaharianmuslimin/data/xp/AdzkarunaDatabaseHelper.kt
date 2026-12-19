@@ -13,13 +13,15 @@ class AdzkarunaDatabaseHelper(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DATABASE_NAME = "adzkaruna_xp_system.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
 
         const val TABLE_ACCOUNTS = "accounts"
         const val TABLE_XP_STATE = "xp_account_state"
         const val TABLE_XP_TRANSACTIONS = "xp_transactions"
+        const val TABLE_XP_AUDIT_LOG = "xp_activity_audit_log"
         const val TABLE_DAILY_ACTIVITY = "daily_activity_log"
         const val TABLE_MUROTAL_PROGRESS = "murotal_daily_progress"
+        const val TABLE_MUROTAL_SEGMENTS_DAILY = "murotal_segments_daily"
         const val TABLE_QURAN_VERSES_DAILY = "quran_verses_daily"
         const val TABLE_QURAN_VERSES_ALL_TIME = "quran_verses_all_time"
         const val TABLE_QURAN_PAGES_ALL_TIME = "quran_pages_all_time"
@@ -73,17 +75,38 @@ class AdzkarunaDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 id TEXT PRIMARY KEY,
                 account_id TEXT NOT NULL,
                 activity_type TEXT NOT NULL,
+                activity_id TEXT NOT NULL DEFAULT '',
                 activity_name TEXT NOT NULL,
                 xp_amount INTEGER NOT NULL,
                 local_date TEXT NOT NULL,
                 timestamp INTEGER NOT NULL,
                 dedup_key TEXT NOT NULL,
+                validation_status TEXT NOT NULL DEFAULT 'AUTO_VERIFIED',
+                source TEXT NOT NULL DEFAULT 'AUTOMATIC',
                 UNIQUE(account_id, dedup_key)
             )
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX idx_xp_tx_acc_date ON $TABLE_XP_TRANSACTIONS(account_id, local_date)")
         db.execSQL("CREATE INDEX idx_xp_tx_acc_time ON $TABLE_XP_TRANSACTIONS(account_id, timestamp DESC)")
+
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_XP_AUDIT_LOG (
+                id TEXT PRIMARY KEY,
+                account_id TEXT NOT NULL,
+                activity_type TEXT NOT NULL,
+                activity_id TEXT NOT NULL,
+                xp_amount INTEGER NOT NULL,
+                local_date TEXT NOT NULL,
+                timestamp INTEGER NOT NULL,
+                validation_status TEXT NOT NULL,
+                source TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX idx_xp_audit_acc_time ON $TABLE_XP_AUDIT_LOG(account_id, timestamp DESC)")
 
         db.execSQL(
             """
@@ -107,6 +130,17 @@ class AdzkarunaDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 rewarded INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY(account_id, local_date)
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_MUROTAL_SEGMENTS_DAILY (
+                account_id TEXT NOT NULL,
+                local_date TEXT NOT NULL,
+                segment_key TEXT NOT NULL,
+                PRIMARY KEY(account_id, local_date, segment_key)
             )
             """.trimIndent()
         )
@@ -223,6 +257,55 @@ class AdzkarunaDatabaseHelper(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Preservasi data pengguna: hanya lakukan ALTER TABLE / CREATE IF NOT EXISTS untuk versi mendatang
+        // Preservasi penuh data pengguna saat migrasi versi skema
+        if (oldVersion < 2) {
+            safeAddColumn(db, TABLE_XP_TRANSACTIONS, "activity_id", "TEXT NOT NULL DEFAULT ''")
+            safeAddColumn(db, TABLE_XP_TRANSACTIONS, "validation_status", "TEXT NOT NULL DEFAULT 'AUTO_VERIFIED'")
+            safeAddColumn(db, TABLE_XP_TRANSACTIONS, "source", "TEXT NOT NULL DEFAULT 'AUTOMATIC'")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_XP_AUDIT_LOG (
+                    id TEXT PRIMARY KEY,
+                    account_id TEXT NOT NULL,
+                    activity_type TEXT NOT NULL,
+                    activity_id TEXT NOT NULL,
+                    xp_amount INTEGER NOT NULL,
+                    local_date TEXT NOT NULL,
+                    timestamp INTEGER NOT NULL,
+                    validation_status TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    note TEXT NOT NULL DEFAULT ''
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_xp_audit_acc_time ON $TABLE_XP_AUDIT_LOG(account_id, timestamp DESC)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_MUROTAL_SEGMENTS_DAILY (
+                    account_id TEXT NOT NULL,
+                    local_date TEXT NOT NULL,
+                    segment_key TEXT NOT NULL,
+                    PRIMARY KEY(account_id, local_date, segment_key)
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
+    private fun safeAddColumn(db: SQLiteDatabase, table: String, column: String, definition: String) {
+        val existingColumns = mutableSetOf<String>()
+        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            val nameIdx = c.getColumnIndex("name")
+            while (c.moveToNext()) {
+                if (nameIdx >= 0) {
+                    existingColumns.add(c.getString(nameIdx))
+                }
+            }
+        }
+        if (column !in existingColumns) {
+            db.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
+        }
     }
 }

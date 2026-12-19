@@ -407,13 +407,13 @@ fun MurotalScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // ==================== PROGRES MUROTAL HARIAN (+15 XP / 60 MENIT) ====================
+            // ==================== PROGRES MUROTAL HARIAN (TARGET 60 MENIT) ====================
             Surface(
                 color = DarkSurfaceCard,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(
                     1.dp,
-                    if (xpStats.murotalRewardedToday) Color(0xFF9F6EFF).copy(alpha = 0.6f) else DarkBorder
+                    if (xpStats.murotalRewardedToday) AmberAccent.copy(alpha = 0.6f) else DarkBorder
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -433,13 +433,13 @@ fun MurotalScreen(
                         )
                         Text(
                             text = if (xpStats.murotalRewardedToday) {
-                                "${xpStats.murotalListenedMinutesToday}/${xpStats.murotalTargetMinutes} menit • +15 XP ✓"
+                                "${xpStats.murotalListenedMinutesToday}/${xpStats.murotalTargetMinutes} menit • Selesai ✓"
                             } else {
-                                "${xpStats.murotalListenedMinutesToday}/${xpStats.murotalTargetMinutes} menit (+15 XP)"
+                                "${xpStats.murotalListenedMinutesToday}/${xpStats.murotalTargetMinutes} menit"
                             },
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (xpStats.murotalRewardedToday) Color(0xFFD0B7FF) else AmberAccent
+                            color = AmberAccent
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
@@ -448,7 +448,7 @@ fun MurotalScreen(
                             (xpStats.murotalListenedMinutesToday.toFloat() / xpStats.murotalTargetMinutes.toFloat())
                                 .coerceIn(0f, 1f)
                         },
-                        color = if (xpStats.murotalRewardedToday) Color(0xFF9F6EFF) else AmberAccent,
+                        color = AmberAccent,
                         trackColor = Color(0xFF3A322B),
                         strokeCap = StrokeCap.Round,
                         modifier = Modifier
