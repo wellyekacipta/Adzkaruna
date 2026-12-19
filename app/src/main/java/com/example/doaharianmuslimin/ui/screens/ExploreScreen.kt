@@ -10,7 +10,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -20,9 +22,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,7 +34,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.unit.sp
 import com.example.doaharianmuslimin.R
+import com.example.doaharianmuslimin.data.SirahChapter
+import com.example.doaharianmuslimin.data.SirahRepository
+import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
+import kotlinx.coroutines.launch
 
 @Immutable
 data class IslamicInsight(
@@ -106,11 +114,33 @@ fun ExploreScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val xpRepo = remember { XpRepository.getInstance(context) }
+    val xpVersion by xpRepo.stateVersion.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+
     var searchQuery by remember { mutableStateOf("") }
+    var selectedSirah by remember { mutableStateOf<SirahChapter?>(null) }
+
+    val completedSirahAllTime = remember(xpVersion) { xpRepo.getCompletedSirahIds() }
+    val completedSirahToday = remember(xpVersion) { xpRepo.getTodaySirahCompletedIds() }
 
     val insights = StaticInsights
 
     val query = searchQuery.trim().lowercase()
+    val filteredSirah = remember(query) {
+        if (query.isBlank()) {
+            SirahRepository.chapters
+        } else {
+            SirahRepository.chapters.filter { ch ->
+                ch.title.lowercase().contains(query) ||
+                ch.summary.lowercase().contains(query) ||
+                ch.periodLabel.lowercase().contains(query) ||
+                ch.paragraphs.any { it.lowercase().contains(query) }
+            }
+        }
+    }
     val filteredInsights = remember(query) {
         if (query.isBlank()) {
             insights
@@ -133,6 +163,7 @@ fun ExploreScreen(
         modifier = modifier
             .fillMaxSize()
             .navigationBarsPadding(),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             Surface(
@@ -214,6 +245,10 @@ fun ExploreScreen(
         ExploreBody(
             searchQuery = searchQuery,
             onSearchQueryChange = { searchQuery = it },
+            filteredSirah = filteredSirah,
+            completedSirahAllTime = completedSirahAllTime,
+            completedSirahToday = completedSirahToday,
+            onSelectSirah = { selectedSirah = it },
             filteredInsights = filteredInsights,
             showPromisesCard = showPromisesCard,
             showPrayerTimesCard = showPrayerTimesCard,
@@ -224,12 +259,155 @@ fun ExploreScreen(
             modifier = Modifier.padding(innerPadding)
         )
     }
+
+    selectedSirah?.let { chapter ->
+        val isCompletedToday = completedSirahToday.contains(chapter.id)
+        val scrollState = rememberScrollState()
+        val hasScrolledToBottom by remember {
+            derivedStateOf {
+                scrollState.maxValue == 0 || scrollState.value >= (scrollState.maxValue - 48)
+            }
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { selectedSirah = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.9f)
+                    .padding(horizontal = 20.dp)
+                    .verticalScroll(scrollState)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = "Bab ${chapter.orderNumber} • ${chapter.periodLabel}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = chapter.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = chapter.summary,
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontStyle = FontStyle.Italic
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                chapter.paragraphs.forEach { para ->
+                    Text(
+                        text = para,
+                        fontSize = 14.sp,
+                        lineHeight = 22.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AccentGold.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "Hikmah & Keteladanan",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = chapter.ibrah,
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = "Referensi: ${chapter.source}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Button(
+                    onClick = {
+                        val res = xpRepo.recordSirahCompleted(chapter.id, chapter.title)
+                        selectedSirah = null
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(res.message)
+                        }
+                    },
+                    enabled = !isCompletedToday && hasScrolledToBottom,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF7E57C2),
+                        disabledContainerColor = if (isCompletedToday) Color(0xFF7E57C2).copy(alpha = 0.18f)
+                        else MaterialTheme.colorScheme.surfaceVariant
+                    )
+                ) {
+                    Icon(
+                        imageVector = if (isCompletedToday) Icons.Default.CheckCircle else Icons.Default.TaskAlt,
+                        contentDescription = null,
+                        tint = if (isCompletedToday) Color(0xFF7E57C2) else if (hasScrolledToBottom) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = when {
+                            isCompletedToday -> "Materi Selesai Hari Ini ✓"
+                            hasScrolledToBottom -> "Tandai Materi Selesai (+5 XP)"
+                            else -> "Gulir ke bawah untuk menyelesaikan materi"
+                        },
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isCompletedToday) Color(0xFF7E57C2) else if (hasScrolledToBottom) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(28.dp))
+            }
+        }
+    }
 }
 
 @Composable
 private fun ExploreBody(
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
+    filteredSirah: List<SirahChapter>,
+    completedSirahAllTime: Set<String>,
+    completedSirahToday: Set<String>,
+    onSelectSirah: (SirahChapter) -> Unit,
     filteredInsights: List<IslamicInsight>,
     showPromisesCard: Boolean,
     showPrayerTimesCard: Boolean,
@@ -281,7 +459,7 @@ private fun ExploreBody(
             )
         }
 
-        if (filteredInsights.isEmpty() && !showPromisesCard && !showPrayerTimesCard && !showQiblaCard) {
+        if (filteredSirah.isEmpty() && filteredInsights.isEmpty() && !showPromisesCard && !showPrayerTimesCard && !showQiblaCard) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -326,6 +504,128 @@ private fun ExploreBody(
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Bagian Sirah Nabawiyah (Materi Resmi +5 XP, Maks 2 Materi/Hari)
+                if (filteredSirah.isNotEmpty()) {
+                    item {
+                        Surface(
+                            color = Color(0xFF7E57C2).copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color(0xFF7E57C2).copy(alpha = 0.3f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Sirah Nabawiyah",
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Baca materi sampai selesai untuk meraih +5 XP",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = "${completedSirahToday.size.coerceAtMost(XpRepository.SIRAH_DAILY_CAP_COUNT)}/${XpRepository.SIRAH_DAILY_CAP_COUNT} hari ini",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF7E57C2)
+                                )
+                            }
+                        }
+                    }
+
+                    items(
+                        items = filteredSirah,
+                        key = { it.id },
+                        contentType = { "SirahChapter" }
+                    ) { chapter ->
+                        val isDoneToday = completedSirahToday.contains(chapter.id)
+                        val isDoneAllTime = completedSirahAllTime.contains(chapter.id)
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(InsightCardShape)
+                                .clickable { onSelectSirah(chapter) },
+                            shape = InsightCardShape,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isDoneToday) Color(0xFF7E57C2).copy(alpha = 0.5f)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isDoneToday) Color(0xFF7E57C2).copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "${chapter.orderNumber}",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = if (isDoneToday) Color(0xFF7E57C2) else MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = chapter.periodLabel,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = chapter.title,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = chapter.summary,
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                if (isDoneToday || isDoneAllTime) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Selesai",
+                                        tint = if (isDoneToday) Color(0xFF7E57C2) else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Interactive Shortcut: Janji-Janji Allah
                 if (showPromisesCard) {
                     item {

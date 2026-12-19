@@ -1,7 +1,10 @@
 package com.example.doaharianmuslimin.service
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.PowerManager
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -12,6 +15,7 @@ import com.example.doaharianmuslimin.data.model.AmbientSoundType
 import com.example.doaharianmuslimin.data.model.MurotalQari
 import com.example.doaharianmuslimin.data.model.MurotalQariRepository
 import com.example.doaharianmuslimin.data.model.QuranSurah
+import com.example.doaharianmuslimin.data.xp.XpRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,11 +23,22 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.abs
 
 object MurotalPlayerManager {
 
+    private var appContext: Context? = null
     private val scope = CoroutineScope(Dispatchers.Main)
     private var progressTrackerJob: Job? = null
+    private var lastTickRealtimeMs: Long = 0L
+    private var lastTrackedPositionMs: Long = 0L
+    private var isSeekingFlag: Boolean = false
+
+    fun init(context: Context) {
+        if (appContext == null) {
+            appContext = context.applicationContext
+        }
+    }
 
     // Murotal MediaPlayer
     private var murotalPlayer: MediaPlayer? = null
@@ -118,7 +133,10 @@ object MurotalPlayerManager {
     }
 
     fun seekTo(positionMs: Long) {
+        isSeekingFlag = true
         currentPositionMs = positionMs
+        lastTrackedPositionMs = positionMs
+        lastTickRealtimeMs = SystemClock.elapsedRealtime()
         try {
             murotalPlayer?.seekTo(positionMs.toInt())
         } catch (_: Exception) {}
@@ -175,6 +193,9 @@ object MurotalPlayerManager {
 
         try {
             val player = MediaPlayer().apply {
+                appContext?.let { ctx ->
+                    setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK)
+                }
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -220,17 +241,47 @@ object MurotalPlayerManager {
 
     private fun startProgressTracker() {
         stopProgressTracker()
+        lastTickRealtimeMs = SystemClock.elapsedRealtime()
+        lastTrackedPositionMs = currentPositionMs
+        isSeekingFlag = false
         progressTrackerJob = scope.launch {
             while (isActive) {
                 try {
                     val p = murotalPlayer
-                    if (p != null && p.isPlaying) {
-                        currentPositionMs = p.currentPosition.toLong()
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    if (p != null && p.isPlaying && !isBufferingMurotal) {
+                        val pos = p.currentPosition.toLong()
+                        currentPositionMs = pos
                         val dur = p.duration.toLong()
                         if (dur > 0L) durationMs = dur
+
+                        val wallDelta = nowElapsed - lastTickRealtimeMs
+                        val posDelta = pos - lastTrackedPositionMs
+
+                        // Validasi anti-seek & pemutaran nyata: hanya hitung jika tidak sedang seek
+                        // dan kemajuan posisi audio sejalan dengan waktu nyata yang berlalu
+                        if (!isSeekingFlag &&
+                            wallDelta in 200L..2500L &&
+                            posDelta in 100L..3500L &&
+                            abs(posDelta - wallDelta) <= 2000L
+                        ) {
+                            val countedMs = minOf(wallDelta, posDelta)
+                            appContext?.let { ctx ->
+                                XpRepository.getInstance(ctx).recordMurotalPlaybackDelta(
+                                    deltaMs = countedMs,
+                                    surahName = currentSurah.name
+                                )
+                            }
+                        }
+
+                        isSeekingFlag = false
+                        lastTrackedPositionMs = pos
+                        lastTickRealtimeMs = nowElapsed
+                    } else {
+                        lastTickRealtimeMs = nowElapsed
                     }
                 } catch (_: Exception) {}
-                delay(500)
+                delay(1000)
             }
         }
     }
@@ -270,6 +321,9 @@ object MurotalPlayerManager {
 
         try {
             val player = MediaPlayer().apply {
+                appContext?.let { ctx ->
+                    setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK)
+                }
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)

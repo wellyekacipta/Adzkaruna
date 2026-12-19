@@ -46,13 +46,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.doaharianmuslimin.R
-import com.example.doaharianmuslimin.data.DoaRepository
+import com.example.doaharianmuslimin.data.DzikirPagiPetangRepository
+import com.example.doaharianmuslimin.data.DzikirSequenceItem
+import com.example.doaharianmuslimin.data.DzikirWaktu
 import com.example.doaharianmuslimin.data.PreferencesManager
-import com.example.doaharianmuslimin.data.model.Doa
-import com.example.doaharianmuslimin.data.model.DoaCategory
+import com.example.doaharianmuslimin.data.TrackerRepository
+import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
-import com.example.doaharianmuslimin.ui.theme.LpmqFontFamily
-import com.example.doaharianmuslimin.ui.theme.UthmanicFontFamily
+import kotlinx.coroutines.launch
 
 private val DzikirCardShape = RoundedCornerShape(14.dp)
 private val DzikirBannerShape = RoundedCornerShape(12.dp)
@@ -66,6 +67,11 @@ fun TasbihScreen(
 ) {
     val context = LocalContext.current
     val prefs = remember { PreferencesManager(context) }
+    val xpRepo = remember { XpRepository.getInstance(context) }
+    val trackerRepo = remember { TrackerRepository(context) }
+    val xpStateVersion by xpRepo.stateVersion.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
     val arabicFontFamily = remember { prefs.getArabicFontStyle().fontFamily }
     val vibrator = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -97,10 +103,12 @@ fun TasbihScreen(
         }
     }
 
-    val allDzikirList = remember { DoaRepository.dzikirList }
+    val isPagiDoneToday = remember(xpStateVersion) { xpRepo.isDzikirPagiDoneToday() }
+    val isPetangDoneToday = remember(xpStateVersion) { xpRepo.isDzikirPetangDoneToday() }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = bottomBar,
         topBar = {
             Column(
@@ -203,29 +211,45 @@ fun TasbihScreen(
         ) {
             if (selectedTab == 0) {
                 // ==================== TAB 0: DZIKIR PAGI & PETANG ====================
-                val doaCounters = remember { mutableStateMapOf<Int, Int>() }
+                val defaultWaktu = remember {
+                    val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                    if (hour < 14) DzikirWaktu.PAGI else DzikirWaktu.PETANG
+                }
+                var selectedWaktu by remember { mutableStateOf(defaultWaktu) }
+                val dzikirCounters = remember { mutableStateMapOf<String, Int>() }
 
-                fun copyDzikir(doa: Doa) {
+                val activeList = remember(selectedWaktu) {
+                    if (selectedWaktu == DzikirWaktu.PAGI) {
+                        DzikirPagiPetangRepository.pagiItems
+                    } else {
+                        DzikirPagiPetangRepository.petangItems
+                    }
+                }
+                val isCurrentWaktuDoneToday = if (selectedWaktu == DzikirWaktu.PAGI) isPagiDoneToday else isPetangDoneToday
+                val completedItemCount = activeList.count { (dzikirCounters[it.id] ?: 0) >= it.repeatCount }
+
+                fun copyDzikirItem(item: DzikirSequenceItem) {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     val text = buildString {
-                        append("${doa.title}\n\n")
-                        append("${doa.arabic}\n\n")
-                        if (doa.latin.isNotBlank()) append("${doa.latin}\n\n")
-                        append("Artinya:\n\"${doa.translation}\"\n\n")
-                        if (!doa.note.isNullOrBlank()) append("Fadhilah: ${doa.note}\n")
-                        append("(Adzkaruna - Dzikir Pagi & Petang)")
+                        append("${item.title}\n\n")
+                        append("${item.arabic}\n\n")
+                        if (item.latin.isNotBlank()) append("${item.latin}\n\n")
+                        append("Artinya:\n\"${item.translation}\"\n\n")
+                        if (item.fadhilah.isNotBlank()) append("Fadhilah: ${item.fadhilah}\n")
+                        append("(Adzkaruna - ${item.waktu.title})")
                     }
                     clipboard.setPrimaryClip(ClipData.newPlainText("Dzikir", text))
+                    coroutineScope.launch { snackbarHostState.showSnackbar("Bacaan dzikir disalin") }
                 }
 
-                fun shareDzikir(doa: Doa) {
+                fun shareDzikirItem(item: DzikirSequenceItem) {
                     val text = buildString {
-                        append("🤲 ${doa.title}\n\n")
-                        append("${doa.arabic}\n\n")
-                        if (doa.latin.isNotBlank()) append("${doa.latin}\n\n")
-                        append("Artinya:\n\"${doa.translation}\"\n\n")
-                        if (!doa.note.isNullOrBlank()) append("Fadhilah: ${doa.note}\n")
-                        append("\n📲 Dibagikan dari Adzkaruna - Doa & Dzikir Harian Muslimin")
+                        append("🤲 ${item.title}\n\n")
+                        append("${item.arabic}\n\n")
+                        if (item.latin.isNotBlank()) append("${item.latin}\n\n")
+                        append("Artinya:\n\"${item.translation}\"\n\n")
+                        if (item.fadhilah.isNotBlank()) append("Fadhilah: ${item.fadhilah}\n")
+                        append("\n📲 Dibagikan dari Adzkaruna - ${item.waktu.title}")
                     }
                     val intent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
@@ -234,47 +258,138 @@ fun TasbihScreen(
                     context.startActivity(Intent.createChooser(intent, "Bagikan Dzikir"))
                 }
 
+                fun checkAndAwardSequenceIfComplete(waktu: DzikirWaktu) {
+                    val items = if (waktu == DzikirWaktu.PAGI) {
+                        DzikirPagiPetangRepository.pagiItems
+                    } else {
+                        DzikirPagiPetangRepository.petangItems
+                    }
+                    val allDone = items.all { (dzikirCounters[it.id] ?: 0) >= it.repeatCount }
+                    if (allDone) {
+                        val todayKey = trackerRepo.getTodayDateKey()
+                        val res = if (waktu == DzikirWaktu.PAGI) {
+                            trackerRepo.setDzikirChecked(todayKey, "pagi", true)
+                            xpRepo.recordDzikirPagiCompleted()
+                        } else {
+                            trackerRepo.setDzikirChecked(todayKey, "petang", true)
+                            xpRepo.recordDzikirPetangCompleted()
+                        }
+                        vibrateSuccess()
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(res.message)
+                        }
+                    }
+                }
+
                 LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Info header banner
+                        // Pemilih Dzikir Pagi vs Dzikir Petang + Progres XP
                         item {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                shape = DzikirBannerShape,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.WbSunny,
-                                        contentDescription = null,
-                                        tint = AccentGold,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        text = "Dzikir pagi dibaca setelah Subuh hingga Dhuha, dzikir petang dibaca setelah Ashar hingga terbenam matahari.",
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 16.sp,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
+                                    DzikirWaktu.entries.forEach { waktu ->
+                                        val isSel = selectedWaktu == waktu
+                                        val doneToday = if (waktu == DzikirWaktu.PAGI) isPagiDoneToday else isPetangDoneToday
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { selectedWaktu = waktu }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 12.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (waktu == DzikirWaktu.PAGI) Icons.Default.WbSunny else Icons.Default.NightsStay,
+                                                    contentDescription = null,
+                                                    tint = if (isSel) Color.White else MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (doneToday) "${waktu.title} ✓" else waktu.title,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Surface(
+                                    color = if (isCurrentWaktuDoneToday) Color(0xFF7E57C2).copy(alpha = 0.14f)
+                                    else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                    shape = DzikirBannerShape,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isCurrentWaktuDoneToday) Color(0xFF7E57C2).copy(alpha = 0.4f)
+                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = if (isCurrentWaktuDoneToday) {
+                                                    "${selectedWaktu.title} Selesai Hari Ini (+5 XP) ✓"
+                                                } else {
+                                                    "Progres Rangkaian ${selectedWaktu.title}: $completedItemCount / ${activeList.size}"
+                                                },
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isCurrentWaktuDoneToday) Color(0xFF7E57C2) else MaterialTheme.colorScheme.primary
+                                            )
+                                            if (!isCurrentWaktuDoneToday) {
+                                                Text(
+                                                    text = "+5 XP",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF7E57C2)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = if (selectedWaktu == DzikirWaktu.PAGI) {
+                                                "Dzikir pagi dibaca setelah Subuh hingga Dhuha. Selesaikan seluruh rangkaian untuk mendapatkan +5 XP."
+                                            } else {
+                                                "Dzikir petang dibaca setelah Ashar hingga malam. Selesaikan seluruh rangkaian untuk mendapatkan +5 XP."
+                                            },
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
 
                         items(
-                            items = allDzikirList,
+                            items = activeList,
                             key = { it.id },
                             contentType = { "DzikirCard" }
-                        ) { doa ->
-                            val currentCount = doaCounters[doa.id] ?: 0
-                            val targetCount = doa.repeatCount.coerceAtLeast(1)
+                        ) { item ->
+                            val currentCount = dzikirCounters[item.id] ?: 0
+                            val targetCount = item.repeatCount.coerceAtLeast(1)
                             val isCompleted = currentCount >= targetCount
 
                             Card(
@@ -289,7 +404,6 @@ fun TasbihScreen(
                                 )
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
-                                    // Row atas: Badge & Actions
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -310,7 +424,7 @@ fun TasbihScreen(
 
                                         Row {
                                             IconButton(
-                                                onClick = { copyDzikir(doa) },
+                                                onClick = { copyDzikirItem(item) },
                                                 modifier = Modifier.size(32.dp)
                                             ) {
                                                 Icon(
@@ -322,7 +436,7 @@ fun TasbihScreen(
                                             }
 
                                             IconButton(
-                                                onClick = { shareDzikir(doa) },
+                                                onClick = { shareDzikirItem(item) },
                                                 modifier = Modifier.size(32.dp)
                                             ) {
                                                 Icon(
@@ -338,7 +452,7 @@ fun TasbihScreen(
                                     Spacer(modifier = Modifier.height(8.dp))
 
                                     Text(
-                                        text = doa.title,
+                                        text = item.title,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.5.sp,
                                         color = MaterialTheme.colorScheme.onSurface
@@ -346,9 +460,8 @@ fun TasbihScreen(
 
                                     Spacer(modifier = Modifier.height(10.dp))
 
-                                    // Tulisan Arab
                                     Text(
-                                        text = doa.arabic,
+                                        text = item.arabic,
                                         fontFamily = arabicFontFamily,
                                         fontSize = 20.sp,
                                         fontWeight = FontWeight.Bold,
@@ -358,10 +471,10 @@ fun TasbihScreen(
                                         modifier = Modifier.fillMaxWidth()
                                     )
 
-                                    if (doa.latin.isNotBlank()) {
+                                    if (item.latin.isNotBlank()) {
                                         Spacer(modifier = Modifier.height(8.dp))
                                         Text(
-                                            text = doa.latin,
+                                            text = item.latin,
                                             fontStyle = FontStyle.Italic,
                                             fontSize = 12.sp,
                                             lineHeight = 17.sp,
@@ -372,13 +485,13 @@ fun TasbihScreen(
                                     Spacer(modifier = Modifier.height(6.dp))
 
                                     Text(
-                                        text = doa.translation,
+                                        text = item.translation,
                                         fontSize = 12.sp,
                                         lineHeight = 17.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
 
-                                    if (!doa.note.isNullOrBlank()) {
+                                    if (item.fadhilah.isNotBlank()) {
                                         Spacer(modifier = Modifier.height(8.dp))
                                         Surface(
                                             color = AccentGold.copy(alpha = 0.12f),
@@ -386,7 +499,7 @@ fun TasbihScreen(
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(
-                                                text = "💡 ${doa.note}",
+                                                text = "💡 ${item.fadhilah} (${item.source})",
                                                 fontSize = 11.sp,
                                                 lineHeight = 15.sp,
                                                 color = MaterialTheme.colorScheme.onSurface,
@@ -397,7 +510,6 @@ fun TasbihScreen(
 
                                     Spacer(modifier = Modifier.height(10.dp))
 
-                                    // Interaksi Hitung Dzikir
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -406,10 +518,11 @@ fun TasbihScreen(
                                         Button(
                                             onClick = {
                                                 vibrateShort()
-                                                val next = currentCount + 1
-                                                doaCounters[doa.id] = next
+                                                val next = (currentCount + 1).coerceAtMost(targetCount)
+                                                dzikirCounters[item.id] = next
                                                 if (next >= targetCount) {
                                                     vibrateSuccess()
+                                                    checkAndAwardSequenceIfComplete(selectedWaktu)
                                                 }
                                             },
                                             colors = ButtonDefaults.buttonColors(
@@ -433,7 +546,7 @@ fun TasbihScreen(
 
                                         if (currentCount > 0) {
                                             TextButton(
-                                                onClick = { doaCounters[doa.id] = 0 },
+                                                onClick = { dzikirCounters[item.id] = 0 },
                                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                             ) {
                                                 Text("Ulangi", fontSize = 11.sp)

@@ -46,6 +46,17 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".service.StreakReminderReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.example.doaharianmuslimin.ACTION_STREAK_REMINDER" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

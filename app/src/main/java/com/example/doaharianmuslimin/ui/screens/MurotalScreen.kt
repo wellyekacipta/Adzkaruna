@@ -23,8 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.example.doaharianmuslimin.data.QuranRepository
+import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.data.model.AmbientSoundType
 import com.example.doaharianmuslimin.data.model.MurotalQari
 import com.example.doaharianmuslimin.data.model.MurotalQariRepository
@@ -58,6 +61,15 @@ fun MurotalScreen(
     onOpenQuran: (surahNumber: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val xpRepo = remember { XpRepository.getInstance(context) }
+    val xpVersion by xpRepo.stateVersion.collectAsState()
+    val xpStats = remember(xpVersion) { xpRepo.getAccountStats() }
+
+    LaunchedEffect(Unit) {
+        MurotalPlayerManager.init(context)
+    }
+
     val currentSurah = MurotalPlayerManager.currentSurah
     val currentQari = MurotalPlayerManager.currentQari
     val isPlaying = MurotalPlayerManager.isPlayingMurotal
@@ -393,7 +405,61 @@ fun MurotalScreen(
                 fontWeight = FontWeight.Normal
             )
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // ==================== PROGRES MUROTAL HARIAN (+15 XP / 60 MENIT) ====================
+            Surface(
+                color = DarkSurfaceCard,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (xpStats.murotalRewardedToday) Color(0xFF9F6EFF).copy(alpha = 0.6f) else DarkBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Progres Murotal Hari Ini",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextWhite
+                        )
+                        Text(
+                            text = if (xpStats.murotalRewardedToday) {
+                                "${xpStats.murotalListenedMinutesToday}/${xpStats.murotalTargetMinutes} menit • +15 XP ✓"
+                            } else {
+                                "${xpStats.murotalListenedMinutesToday}/${xpStats.murotalTargetMinutes} menit (+15 XP)"
+                            },
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (xpStats.murotalRewardedToday) Color(0xFFD0B7FF) else AmberAccent
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = {
+                            (xpStats.murotalListenedMinutesToday.toFloat() / xpStats.murotalTargetMinutes.toFloat())
+                                .coerceIn(0f, 1f)
+                        },
+                        color = if (xpStats.murotalRewardedToday) Color(0xFF9F6EFF) else AmberAccent,
+                        trackColor = Color(0xFF3A322B),
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
 
             // ==================== SUARA ALAM (AMBIENT SOUNDS) ====================
             Column(

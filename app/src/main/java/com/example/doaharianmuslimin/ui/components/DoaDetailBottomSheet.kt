@@ -28,9 +28,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.doaharianmuslimin.data.PreferencesManager
 import com.example.doaharianmuslimin.data.model.Doa
+import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
 import com.example.doaharianmuslimin.ui.theme.PrimaryTosca
 import com.example.doaharianmuslimin.ui.theme.UthmanicFontFamily
+
+private val FootnoteParagraphRegex = Regex("^\\[\\d+\\].*", RegexOption.DOT_MATCHES_ALL)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,6 +52,12 @@ fun DoaDetailBottomSheet(
 ) {
     val context = LocalContext.current
     val prefs = remember { PreferencesManager(context) }
+    val xpRepo = remember { XpRepository.getInstance(context) }
+    val xpStateVersion by xpRepo.stateVersion.collectAsState()
+    val isCompletedToday = remember(xpStateVersion, doa.id) {
+        xpRepo.getTodayCompletedDoaIds().contains(doa.id)
+    }
+    var xpFeedbackMessage by remember(doa.id) { mutableStateOf<String?>(null) }
     val effectiveArabicFontFamily = arabicFontFamily ?: remember(prefs.getArabicFontStyle()) { prefs.getArabicFontStyle().fontFamily }
     val vibrator = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -258,22 +267,24 @@ fun DoaDetailBottomSheet(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
                 // Indonesian translation
-                Text(
-                    text = "Artinya:",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = doa.translation,
-                    style = MaterialTheme.typography.bodyLarge,
-                    lineHeight = 19.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                if (doa.translation.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Text(
+                        text = "Artinya:",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = doa.translation,
+                        style = MaterialTheme.typography.bodyLarge,
+                        lineHeight = 19.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             } else {
                 // ==================== LAYOUT KHUSUS: DOA / ARTIKEL KEUTAMAAN TANPA TEKS ARAB ====================
                 Surface(
@@ -301,7 +312,7 @@ fun DoaDetailBottomSheet(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "Kajian hadits shahih & panduan sebelum beristirahat",
+                                text = doa.category.title,
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -335,7 +346,7 @@ fun DoaDetailBottomSheet(
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                } else if (trimmed.startsWith("[1]") || trimmed.startsWith("[2]") || trimmed.startsWith("[3]")) {
+                                } else if (trimmed.matches(FootnoteParagraphRegex)) {
                                     Surface(
                                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
                                         shape = RoundedCornerShape(8.dp),
@@ -364,32 +375,33 @@ fun DoaDetailBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
             // Hadith / Quran Source
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            if (doa.source.isNotBlank()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Verified,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Sumber: ${doa.source}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Verified,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Sumber: ${doa.source}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -466,6 +478,16 @@ fun DoaDetailBottomSheet(
                                     .clickable {
                                         if (currentCount < doa.repeatCount) {
                                             currentCount++
+                                            if (currentCount == doa.repeatCount && !isCompletedToday) {
+                                                val res = xpRepo.recordDoaCompleted(doa.id, doa.title)
+                                                if (res.awarded) {
+                                                    xpFeedbackMessage = if (res.leveledUp) {
+                                                        "+${res.xpGained} XP • Naik ke Level ${res.newLevel}!"
+                                                    } else {
+                                                        "+${res.xpGained} XP • Doa selesai dibaca"
+                                                    }
+                                                }
+                                            }
                                         } else {
                                             currentCount = 1
                                         }
@@ -500,7 +522,58 @@ fun DoaDetailBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Completion Button for +3 XP (Membaca Doa)
+            Button(
+                onClick = {
+                    if (!isCompletedToday) {
+                        val res = xpRepo.recordDoaCompleted(doa.id, doa.title)
+                        xpFeedbackMessage = if (res.awarded) {
+                            if (res.leveledUp) "+${res.xpGained} XP • Naik ke Level ${res.newLevel}!"
+                            else "+${res.xpGained} XP • Doa selesai dibaca"
+                        } else {
+                            res.message
+                        }
+                        triggerVibration()
+                    }
+                },
+                enabled = !isCompletedToday,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF7E57C2),
+                    disabledContainerColor = Color(0xFF7E57C2).copy(alpha = 0.2f)
+                )
+            ) {
+                Icon(
+                    imageVector = if (isCompletedToday) Icons.Default.CheckCircle else Icons.Default.TaskAlt,
+                    contentDescription = null,
+                    tint = if (isCompletedToday) Color(0xFF7E57C2) else Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (isCompletedToday) "Doa Selesai Dibaca Hari Ini ✓" else "Selesai Membaca Doa (+3 XP)",
+                    color = if (isCompletedToday) Color(0xFF7E57C2) else Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+            }
+
+            xpFeedbackMessage?.let { msg ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = msg,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF7E57C2),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Action Buttons
             Row(

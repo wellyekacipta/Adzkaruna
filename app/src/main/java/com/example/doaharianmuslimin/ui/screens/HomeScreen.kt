@@ -47,6 +47,7 @@ import com.example.doaharianmuslimin.data.DoaRepository
 import com.example.doaharianmuslimin.data.PreferencesManager
 import com.example.doaharianmuslimin.data.QuoteRepository
 import com.example.doaharianmuslimin.data.TrackerRepository
+import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.data.model.QuoteItem
 import com.example.doaharianmuslimin.data.model.ArabicFontStyle
 import com.example.doaharianmuslimin.data.model.Doa
@@ -60,6 +61,7 @@ import com.example.doaharianmuslimin.ui.theme.DarkSurfaceCard
 import com.example.doaharianmuslimin.ui.theme.CardBorderDark
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.example.doaharianmuslimin.data.IslamicDateHelper
+import com.example.doaharianmuslimin.data.KhgtCalendarRepository
 import com.example.doaharianmuslimin.data.PrayerTimesRepository
 import com.example.doaharianmuslimin.data.model.PrayerSchedule
 import androidx.compose.ui.graphics.Brush
@@ -92,7 +94,8 @@ enum class ActiveSubScreen {
     DOA_HARIAN,
     KALENDER,
     HADITS,
-    SAVED_QUOTES
+    SAVED_QUOTES,
+    XP_ACHIEVEMENTS
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -107,6 +110,9 @@ fun HomeScreen(
     val isDark = currentThemeMode == AppThemeMode.DARK || (currentThemeMode == AppThemeMode.SYSTEM && isSystemDark)
     val prefs = remember { PreferencesManager(context) }
     val trackerRepository = remember { TrackerRepository(context) }
+    val xpRepo = remember { XpRepository.getInstance(context) }
+    val xpStateVersion by xpRepo.stateVersion.collectAsState()
+    val xpStats = remember(xpStateVersion) { xpRepo.getAccountStats() }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
@@ -441,7 +447,10 @@ fun HomeScreen(
                         selectedDoaForDetail = null
                         activeSubScreen = ActiveSubScreen.NONE
                     },
-                    onSelectDoa = {},
+                    onSelectDoa = { doa ->
+                        prefs.addDoaReadingHistory(doa.id, doa.title)
+                        historyRefreshKey++
+                    },
                     favoriteIds = favoriteIds,
                     onToggleFavorite = { toggleFavorite(it) },
                     onCopyDoa = { copyDoaToClipboard(it) },
@@ -502,6 +511,10 @@ fun HomeScreen(
         }
         ActiveSubScreen.SAVED_QUOTES -> {
             SavedQuotesScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
+            return
+        }
+        ActiveSubScreen.XP_ACHIEVEMENTS -> {
+            XpAchievementScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
             return
         }
         ActiveSubScreen.NONE -> { /* Continue with Main Flow */ }
@@ -657,6 +670,9 @@ fun HomeScreen(
                         },
                         onNavigateToQuran = {
                             currentNavTab = BottomNavTab.QURAN
+                        },
+                        onOpenXpScreen = {
+                            activeSubScreen = ActiveSubScreen.XP_ACHIEVEMENTS
                         }
                     )
                 }
@@ -791,13 +807,20 @@ fun HomeScreen(
                                 )
                             }
 
-                            // 1. Sapaan Pengguna & Tanggal Islami (Masehi + Hijriyah)
+                            // 1. Sapaan Pengguna & Tanggal Islami (Masehi + Hijriyah KHGT Muhammadiyah)
                             val userName = remember {
                                 val n = prefs.getUserName()
                                 if (n.isBlank()) "Hamba Allah" else n
                             }
                             val todayMasehi = remember { IslamicDateHelper.getTodayMasehi() }
-                            val todayHijri = remember { IslamicDateHelper.getTodayHijri() }
+                            var todayHijri by remember { mutableStateOf(IslamicDateHelper.getTodayHijri(context)) }
+
+                            LaunchedEffect(Unit) {
+                                try {
+                                    val khgtToday = KhgtCalendarRepository.getTodayCalendar(context)
+                                    todayHijri = khgtToday.hijriFormatted
+                                } catch (_: Exception) {}
+                            }
 
                             Column(
                                 modifier = Modifier
@@ -1180,27 +1203,29 @@ fun HomeScreen(
 
                             Spacer(modifier = Modifier.height(14.dp))
 
-                            // 4. Baris 2 Kartu Tracker & Statistik (Streak Ungu & XP Kuning, Compact)
-                            val todayStat = remember(historyRefreshKey, quranWeeklyStats) {
-                                quranWeeklyStats.days.find { it.isToday }
-                            }
-                            val todayPagesRead = todayStat?.pagesRead ?: 0
-                            val todayStreak = quranWeeklyStats.currentStreak
-                            val todayXp = remember(todayPagesRead, isPrayerChecked, historyRefreshKey) {
-                                (todayPagesRead * 10) + (if (isPrayerChecked) 20 else 0) + (if (homeDoaHistory != null) 5 else 0)
+                            // 4. Baris 2 Kartu Tracker & Statistik (Streak & XP Resmi -> Level & Pencapaian)
+                            val todayStreak = xpStats.currentStreak
+                            val todayXp = xpStats.todayXp
+                            val levelLabel = if (xpStats.levelProgress.isMaxLevel) {
+                                "LEVEL MAX"
+                            } else {
+                                "Level ${xpStats.levelProgress.level}"
                             }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                // Kartu 1: Hari Berurutan (Ungu)
+                                // Kartu 1: Hari Berurutan (Ungu) -> Tap membuka Level & Pencapaian
                                 val purpleBg = if (isDark) Color(0xFF311B92).copy(alpha = 0.4f) else Color(0xFFF3E5F5)
                                 val purpleBorder = if (isDark) Color(0xFF7E57C2).copy(alpha = 0.5f) else Color(0xFFCE93D8)
                                 val purpleContent = if (isDark) Color(0xFFBA68C8) else Color(0xFF8E24AA)
 
                                 Card(
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { activeSubScreen = ActiveSubScreen.XP_ACHIEVEMENTS },
                                     shape = RoundedCornerShape(14.dp),
                                     colors = CardDefaults.cardColors(containerColor = purpleBg),
                                     border = BorderStroke(1.dp, purpleBorder)
@@ -1210,12 +1235,24 @@ fun HomeScreen(
                                             .fillMaxWidth()
                                             .padding(horizontal = 10.dp, vertical = 8.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.LocalFireDepartment,
-                                            contentDescription = null,
-                                            tint = purpleContent,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.LocalFireDepartment,
+                                                contentDescription = null,
+                                                tint = purpleContent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = if (xpStats.isTodayStreakActive) "Aktif ✓" else "Hari ini",
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = purpleContent
+                                            )
+                                        }
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = "$todayStreak",
@@ -1231,37 +1268,52 @@ fun HomeScreen(
                                     }
                                 }
 
-                                // Kartu 2: XP Hari Ini (Kuning)
-                                val yellowBg = if (isDark) Color(0xFF423800).copy(alpha = 0.45f) else Color(0xFFFFF9C4).copy(alpha = 0.75f)
-                                val yellowBorder = if (isDark) Color(0xFFFFD54F).copy(alpha = 0.5f) else Color(0xFFFFE082)
-                                val yellowContent = if (isDark) Color(0xFFFFD54F) else Color(0xFFF57F17)
+                                // Kartu 2: XP & Level (Ungu-Emas) -> Tap membuka Level & Pencapaian
+                                val xpCardBg = if (isDark) Color(0xFF21183D) else Color(0xFFEDE7F6)
+                                val xpCardBorder = if (isDark) Color(0xFF9F6EFF).copy(alpha = 0.55f) else Color(0xFFB39DDB)
+                                val xpCardContent = if (isDark) Color(0xFFD0B7FF) else Color(0xFF5E35B1)
 
                                 Card(
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { activeSubScreen = ActiveSubScreen.XP_ACHIEVEMENTS },
                                     shape = RoundedCornerShape(14.dp),
-                                    colors = CardDefaults.cardColors(containerColor = yellowBg),
-                                    border = BorderStroke(1.dp, yellowBorder)
+                                    colors = CardDefaults.cardColors(containerColor = xpCardBg),
+                                    border = BorderStroke(1.dp, xpCardBorder)
                                 ) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 10.dp, vertical = 8.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Bolt,
-                                            contentDescription = null,
-                                            tint = yellowContent,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Bolt,
+                                                contentDescription = null,
+                                                tint = AccentGold,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = levelLabel,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = xpCardContent
+                                            )
+                                        }
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            text = "+$todayXp",
+                                            text = "+$todayXp XP",
                                             fontSize = 17.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = yellowContent
+                                            color = xpCardContent
                                         )
                                         Text(
-                                            text = "XP hari ini",
+                                            text = "Total ${xpStats.levelProgress.totalXp} XP ›",
                                             fontSize = 10.5.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -1732,7 +1784,7 @@ fun HomeDoaListItem(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 val subtitle = if (doa.arabic.isBlank()) {
-                    "Keutamaan & Adab Sebelum Tidur"
+                    doa.source.ifBlank { doa.note?.takeIf { it.isNotBlank() } ?: doa.category.title }
                 } else if (doa.source.isNotBlank()) {
                     doa.source
                 } else {

@@ -3,6 +3,8 @@ package com.example.doaharianmuslimin.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -20,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.doaharianmuslimin.data.DoaRepository
 import com.example.doaharianmuslimin.data.model.Doa
+import com.example.doaharianmuslimin.data.model.DoaCategory
 import com.example.doaharianmuslimin.ui.theme.topAppBarColor
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -32,17 +35,29 @@ fun DoaHarianScreen(
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf<DoaCategory?>(null) }
 
-    val filteredDoas = remember(searchQuery) {
-        if (searchQuery.isBlank()) {
+    val availableCategories = remember {
+        val present = DoaRepository.doaList.map { it.category }.toSet()
+        DoaCategory.entries.filter { it in present }
+    }
+
+    val filteredDoas = remember(searchQuery, selectedCategory) {
+        val baseList = if (selectedCategory == null) {
             DoaRepository.doaList
         } else {
+            DoaRepository.doaList.filter { it.category == selectedCategory }
+        }
+        if (searchQuery.isBlank()) {
+            baseList
+        } else {
             val q = searchQuery.trim().lowercase()
-            DoaRepository.doaList.filter {
+            baseList.filter {
                 it.title.lowercase().contains(q) ||
                 it.latin.lowercase().contains(q) ||
                 it.translation.lowercase().contains(q) ||
-                it.arabic.contains(q)
+                it.arabic.contains(q) ||
+                it.category.title.lowercase().contains(q)
             }
         }
     }
@@ -129,8 +144,47 @@ fun DoaHarianScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp)
                 )
+            }
+
+            // Horizontal Category Filter Chips
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item(key = "cat_all") {
+                    FilterChip(
+                        selected = selectedCategory == null,
+                        onClick = { selectedCategory = null },
+                        label = {
+                            Text(
+                                text = "Semua (${DoaRepository.doaList.size})",
+                                fontSize = 12.sp
+                            )
+                        }
+                    )
+                }
+                items(
+                    items = availableCategories,
+                    key = { it.name }
+                ) { cat ->
+                    FilterChip(
+                        selected = selectedCategory == cat,
+                        onClick = {
+                            selectedCategory = if (selectedCategory == cat) null else cat
+                        },
+                        label = {
+                            Text(
+                                text = cat.title,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
             }
 
             LazyColumn(

@@ -12,11 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.Event
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,15 +24,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.doaharianmuslimin.ui.theme.topAppBarColor
 import androidx.compose.ui.unit.sp
-import com.example.doaharianmuslimin.data.IslamicDateHelper
-import com.example.doaharianmuslimin.data.PreferencesManager
+import com.example.doaharianmuslimin.data.KhgtCalendarRepository
 import com.example.doaharianmuslimin.data.TrackerRepository
+import com.example.doaharianmuslimin.data.xp.XpRepository
+import com.example.doaharianmuslimin.data.model.KhgtCalendarDay
+import com.example.doaharianmuslimin.data.model.KhgtMonthCalendar
+import com.example.doaharianmuslimin.data.model.KhgtRamadanCountdown
+import com.example.doaharianmuslimin.data.model.KhgtTodayData
 import com.example.doaharianmuslimin.ui.theme.AccentGold
+import com.example.doaharianmuslimin.ui.theme.topAppBarColor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Calendar
 
+/**
+ * Halaman Kalender Islam Terintegrasi API Resmi KHGT Muhammadiyah — Digital Falak
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IslamicCalendarScreen(
@@ -44,51 +48,103 @@ fun IslamicCalendarScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val repository = remember { TrackerRepository(context) }
-    var refreshKey by remember { mutableIntStateOf(0) }
-    val todayKey = remember { repository.getTodayDateKey() }
+    val coroutineScope = rememberCoroutineScope()
+    val trackerRepo = remember { TrackerRepository(context) }
+    val xpRepo = remember { XpRepository.getInstance(context) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
+    val initialCal = remember { Calendar.getInstance() }
+    var selectedMasehiMonth by remember { mutableIntStateOf(initialCal.get(Calendar.MONTH) + 1) } // 1..12
+    var selectedMasehiYear by remember { mutableIntStateOf(initialCal.get(Calendar.YEAR)) }
+
+    var todayData by remember { mutableStateOf<KhgtTodayData?>(null) }
+    var monthCalendar by remember { mutableStateOf<KhgtMonthCalendar?>(null) }
+    var ramadanCountdown by remember { mutableStateOf<KhgtRamadanCountdown?>(null) }
+    var isLoadingCalendar by remember { mutableStateOf(true) }
+
+    // Selected date for detail dialog
+    var selectedDayDetail by remember { mutableStateOf<KhgtCalendarDay?>(null) }
     var showPuasaDialog by remember { mutableStateOf(false) }
-    val isFastingToday = remember(refreshKey) { repository.isPuasaChecked(todayKey) }
-    val puasaTypeToday = remember(refreshKey) { repository.getPuasaType(todayKey) }
 
-    // State navigasi bulan Hijriah
-    var monthOffset by remember { mutableIntStateOf(0) } // 0 = Bulan Sekarang
-    val hijriMonths = listOf(
-        Pair("Jumadil Akhir 1448 H", "November – Desember 2026"),
-        Pair("Rajab 1448 H", "Desember 2026 – Januari 2027"),
-        Pair("Sya'ban 1448 H", "Januari – Februari 2027"),
-        Pair("Ramadhan 1448 H", "Februari – Maret 2027")
-    )
-    val currentMonthIdx = (monthOffset).coerceIn(0, hijriMonths.size - 1)
-    val currentMonthInfo = hijriMonths[currentMonthIdx]
+    // Live countdown timer per detik
+    var liveSeconds by remember { mutableLongStateOf(0L) }
+    var liveMinutes by remember { mutableLongStateOf(0L) }
+    var liveHours by remember { mutableLongStateOf(0L) }
+    var liveDays by remember { mutableLongStateOf(0L) }
 
-    // Live countdown to Ramadan
-    var countdownSeconds by remember { mutableIntStateOf(39) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1000)
-            if (countdownSeconds > 0) countdownSeconds-- else countdownSeconds = 59
+    // Refresh data saat bulan/tahun berganti
+    fun loadData(forceRefresh: Boolean = false) {
+        coroutineScope.launch {
+            isLoadingCalendar = true
+            try {
+                val t = KhgtCalendarRepository.getTodayCalendar(context, forceRefresh)
+                todayData = t
+
+                val m = KhgtCalendarRepository.getMonthCalendar(context, selectedMasehiMonth, selectedMasehiYear)
+                monthCalendar = m
+
+                val r = KhgtCalendarRepository.getRamadanCountdown(context)
+                ramadanCountdown = r
+                liveDays = r.daysRemaining
+                liveHours = r.hoursRemaining
+                liveMinutes = r.minutesRemaining
+                liveSeconds = r.secondsRemaining
+            } catch (_: Exception) {}
+            isLoadingCalendar = false
         }
     }
 
+    LaunchedEffect(selectedMasehiMonth, selectedMasehiYear) {
+        loadData(forceRefresh = false)
+    }
+
+    // Live Countdown Timer (Diperbarui setiap 1 detik secara lokal tanpa spam API)
+    LaunchedEffect(ramadanCountdown) {
+        while (true) {
+            delay(1000)
+            if (liveSeconds > 0) {
+                liveSeconds--
+            } else {
+                if (liveMinutes > 0) {
+                    liveMinutes--
+                    liveSeconds = 59
+                } else if (liveHours > 0) {
+                    liveHours--
+                    liveMinutes = 59
+                    liveSeconds = 59
+                } else if (liveDays > 0) {
+                    liveDays--
+                    liveHours = 23
+                    liveMinutes = 59
+                    liveSeconds = 59
+                }
+            }
+        }
+    }
+
+    val todayKey = remember { trackerRepo.getTodayDateKey() }
+    var prayerCheckinRefreshKey by remember { mutableIntStateOf(0) }
+    val isFastingToday = remember(prayerCheckinRefreshKey) { trackerRepo.isPuasaChecked(todayKey) }
+    val puasaTypeToday = remember(prayerCheckinRefreshKey) { trackerRepo.getPuasaType(todayKey) }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
                     Column {
                         Text(
-                            text = "Kalender Islam",
-                            fontSize = 18.sp,
+                            text = "Kalender Islam KHGT",
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Penanggalan Hijriah & Jadwal Puasa Sunnah",
-                            fontSize = 9.5.sp,
+                            text = "API KHGT Muhammadiyah",
+                            fontSize = 10.sp,
                             color = Color.White.copy(alpha = 0.85f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -100,6 +156,15 @@ fun IslamicCalendarScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Kembali",
+                            tint = Color.White
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { loadData(forceRefresh = true) }) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Muat Ulang",
                             tint = Color.White
                         )
                     }
@@ -118,66 +183,87 @@ fun IslamicCalendarScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Month Header Selector
+            // ==================== 1. NAVIGASI BULAN & TAHUN ====================
             Card(
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Tombol Bulan Sebelumnya (<)
                     IconButton(
-                        onClick = { if (monthOffset > 0) monthOffset-- },
-                        enabled = monthOffset > 0
+                        onClick = {
+                            if (selectedMasehiMonth > 1) {
+                                selectedMasehiMonth--
+                            } else {
+                                selectedMasehiMonth = 12
+                                selectedMasehiYear--
+                            }
+                        }
                     ) {
                         Icon(Icons.Default.ChevronLeft, contentDescription = "Bulan Sebelumnya")
                     }
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = currentMonthInfo.first,
-                            fontSize = 16.sp,
+                            text = monthCalendar?.monthTitleMasehi ?: "Memuat...",
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        Spacer(modifier = Modifier.height(1.dp))
                         Text(
-                            text = currentMonthInfo.second,
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = monthCalendar?.hijriRangeTitle ?: "KHGT Muhammadiyah",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
 
+                    // Tombol Bulan Berikutnya (>)
                     IconButton(
-                        onClick = { if (monthOffset < hijriMonths.size - 1) monthOffset++ },
-                        enabled = monthOffset < hijriMonths.size - 1
+                        onClick = {
+                            if (selectedMasehiMonth < 12) {
+                                selectedMasehiMonth++
+                            } else {
+                                selectedMasehiMonth = 1
+                                selectedMasehiYear++
+                            }
+                        }
                     ) {
                         Icon(Icons.Default.ChevronRight, contentDescription = "Bulan Berikutnya")
                     }
                 }
             }
 
-            // Calendar Grid Card
+            // ==================== 2. GRID KALENDER BULANAN (MASEHI ANGKA BIASA & HIJRIAH ANGKA ARAB) ====================
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    val weekDays = listOf("AHD", "SEN", "SEL", "RAB", "KAM", "JUM", "SAB")
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        weekDays.forEach { d ->
+                Column(modifier = Modifier.padding(14.dp)) {
+                    // Header Nama Hari: Ahd, Sen, Sel, Rab, Kam, Jum, Sab
+                    val weekDays = listOf("Ahd", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        weekDays.forEachIndexed { idx, d ->
+                            val isWeekend = idx == 0 || idx == 5
                             Text(
                                 text = d,
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isWeekend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.weight(1f)
                             )
@@ -186,73 +272,99 @@ fun IslamicCalendarScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    val daysInMonth = if (currentMonthIdx == 1) 29 else 30
-                    val startDayOffset = (currentMonthIdx * 2 + 4) % 7
+                    if (isLoadingCalendar && monthCalendar == null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        }
+                    } else {
+                        val mCal = monthCalendar
+                        if (mCal != null) {
+                            val daysList = mCal.days
+                            val startOffset = mCal.startDayOffset
+                            val totalSlots = startOffset + daysList.size
+                            val rows = (totalSlots + 6) / 7
 
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        var dayNum = 1
-                        for (row in 0 until 5) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                for (col in 0 until 7) {
-                                    val cellIdx = row * 7 + col
-                                    if (cellIdx >= startDayOffset && dayNum <= daysInMonth) {
-                                        val currentDay = dayNum
-                                        val isAyyamulBidh = currentDay in 13..15
-                                        val isHariIni = (currentMonthIdx == 0 && currentDay == 5)
-                                        val isHariBesar = (currentDay == 27)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                var dayIndex = 0
+                                for (row in 0 until rows) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        for (col in 0 until 7) {
+                                            val slotIndex = row * 7 + col
+                                            if (slotIndex >= startOffset && dayIndex < daysList.size) {
+                                                val dayItem = daysList[dayIndex]
+                                                dayIndex++
 
-                                        val cellBg = when {
-                                            isAyyamulBidh -> Color(0xFFFBE9E7)
-                                            isHariBesar -> Color(0xFFFFECB3)
-                                            else -> Color.Transparent
-                                        }
+                                                val cellBg = when {
+                                                    dayItem.isToday -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                                    dayItem.isAyyamulBidh -> Color(0xFFF3E5F5) // Ungu lembut
+                                                    dayItem.isImportantIslamicDay -> Color(0xFFFFF3E0) // Jingga lembut
+                                                    dayItem.isSeninKamis -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                                                    else -> Color.Transparent
+                                                }
 
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(44.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(cellBg)
-                                                .then(
-                                                    if (isHariIni) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp))
-                                                    else Modifier
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Text(
-                                                    text = "$currentDay",
-                                                    fontSize = 13.sp,
-                                                    fontWeight = if (isAyyamulBidh || isHariIni || isHariBesar) FontWeight.Bold else FontWeight.Medium,
-                                                    color = if (isHariIni) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                                )
-                                                Text(
-                                                    text = "${(currentDay + 9) % 31 + 1}",
-                                                    fontSize = 9.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                                )
-                                            }
-
-                                            if (isAyyamulBidh) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(4.dp)
-                                                        .background(Color(0xFF7E57C2), CircleShape)
-                                                        .align(Alignment.TopEnd)
-                                                )
-                                            }
-                                            if (isHariBesar) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(4.dp)
-                                                        .background(Color(0xFFF4511E), CircleShape)
-                                                        .align(Alignment.TopEnd)
-                                                )
+                                                        .weight(1f)
+                                                        .height(48.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(cellBg)
+                                                        .clickable {
+                                                            selectedDayDetail = dayItem
+                                                        }
+                                                        .then(
+                                                            if (dayItem.isToday) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                                                            else Modifier
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                        // Tanggal Masehi (Angka Biasa / Latin)
+                                                        Text(
+                                                            text = "${dayItem.masehiDay}",
+                                                            fontSize = 13.sp,
+                                                            fontWeight = if (dayItem.isToday || dayItem.isAyyamulBidh || dayItem.isImportantIslamicDay) FontWeight.Bold else FontWeight.Normal,
+                                                            color = if (dayItem.isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        // Tanggal Hijriah KHGT (Angka Arab / Hijriah)
+                                                        Text(
+                                                            text = toArabicDigits(dayItem.hijriDay),
+                                                            fontSize = 11.5.sp,
+                                                            fontWeight = if (dayItem.isFirstDayOfHijriMonth) FontWeight.Bold else FontWeight.SemiBold,
+                                                            color = if (dayItem.isFirstDayOfHijriMonth) AccentGold else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                                                        )
+                                                    }
+
+                                                    // Indikator Titik
+                                                    if (dayItem.isAyyamulBidh) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(4.dp)
+                                                                .background(Color(0xFF8E24AA), CircleShape)
+                                                                .align(Alignment.TopEnd)
+                                                                .padding(1.dp)
+                                                        )
+                                                    } else if (dayItem.isImportantIslamicDay) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(4.dp)
+                                                                .background(Color(0xFFE65100), CircleShape)
+                                                                .align(Alignment.TopEnd)
+                                                                .padding(1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                Spacer(modifier = Modifier.weight(1f))
                                             }
                                         }
-                                        dayNum++
-                                    } else {
-                                        Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
                             }
@@ -261,170 +373,391 @@ fun IslamicCalendarScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Legend: Puasa/hari besar, Ayyamul Bidh, Hari ini
+                    // Legenda Penanda
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        LegendBadge(color = Color(0xFFF4511E), text = "Puasa/Hari Besar")
-                        LegendBadge(color = Color(0xFF7E57C2), text = "Ayyamul Bidh")
                         LegendBadge(color = MaterialTheme.colorScheme.primary, text = "Hari Ini")
+                        LegendBadge(color = Color(0xFF8E24AA), text = "Ayyamul Bidh")
+                        LegendBadge(color = Color(0xFFE65100), text = "Hari Besar")
+                        LegendBadge(color = AccentGold, text = "Awal Bulan")
                     }
                 }
             }
 
-            // Card Event Puasa Hari Ini
+            // ==================== 3. CARD COUNTDOWN HITUNG PUASA RAMADAN KHGT (DIBAWAH KALENDER) ====================
+            ramadanCountdown?.let { rc ->
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (rc.isRamadanOngoing) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                        else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "COUNTDOWN RAMADAN KHGT",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    letterSpacing = 0.8.sp
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = if (rc.isRamadanOngoing) "🌙 Ramadan ${rc.targetRamadanHijriYear} H Sedang Berlangsung!"
+                                    else "🌙 Menuju Ramadan ${rc.targetRamadanHijriYear} H",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.DarkMode,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        if (!rc.isRamadanOngoing) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                CountdownBox(number = "$liveDays", label = "Hari")
+                                CountdownBox(number = String.format("%02d", liveHours), label = "Jam")
+                                CountdownBox(number = String.format("%02d", liveMinutes), label = "Menit")
+                                CountdownBox(number = String.format("%02d", liveSeconds), label = "Detik")
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Text(
+                                text = "Target: ${rc.targetRamadanFormatted} (${rc.targetRamadanDate})",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Idul Fitri: ${rc.targetSyawalFormatted} (${rc.targetSyawalDate})",
+                                fontSize = 10.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                            )
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Alhamdulillah, kita telah berada di bulan suci Ramadan! Perbanyak tilawah Al-Qur'an dan amal kebaikan.",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ==================== 4. JADWAL PUASA SUNNAH BULAN INI ====================
+            monthCalendar?.let { mCal ->
+                val fastingDays = mCal.days.filter { it.fastingType != null }
+                if (fastingDays.isNotEmpty()) {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "JADWAL PUASA SUNNAH BULAN INI",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    letterSpacing = 0.5.sp
+                                )
+                                Text(
+                                    text = "${fastingDays.size} Hari",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            fastingDays.take(6).forEach { d ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { selectedDayDetail = d }
+                                        .padding(vertical = 5.dp, horizontal = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = d.fastingType ?: "Puasa Sunnah",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "${d.hijriFormatted} KHGT",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                    ) {
+                                        Text(
+                                            text = "${d.masehiDay} ${mCal.monthTitleMasehi.split(" ")[0]}",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ==================== 5. CATATAN PUASA HARI INI ====================
             Card(
                 shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        text = "JADWAL & CATATAN PUASA HARI INI",
+                        text = "CATATAN PUASA HARI INI",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
                         letterSpacing = 0.6.sp
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = if (isFastingToday) "Alhamdulillah, Sedang Berpuasa: $puasaTypeToday" else "Hari baik untuk menjaga ibadah sunnah & membaca Al-Qur'an",
-                        fontSize = 13.5.sp,
+                        text = if (isFastingToday) "Alhamdulillah, Sedang Berpuasa: $puasaTypeToday"
+                        else "Belum ada catatan puasa hari ini. Jaga amal ibadah dan dzikir harian.",
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Button(
                         onClick = { showPuasaDialog = true },
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text(if (isFastingToday) "Ubah Catatan Puasa" else "+ Catat Puasa Hari Ini", fontSize = 12.sp)
+                        Text(if (isFastingToday) "Ubah Catatan Puasa" else "+ Catat Puasa Hari Ini", fontSize = 11.5.sp)
                     }
                 }
             }
 
-            // Card Countdown Menuju Ramadhan 1448 H
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
-                modifier = Modifier.fillMaxWidth()
+            // Keterangan Sumber Resmi
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "MOMEN BERIKUTNYA",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.secondary,
-                                letterSpacing = 0.8.sp
-                            )
-                            Text(
-                                text = "Awal Ramadhan 1448 H",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Default.DarkMode,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        CountdownBox(number = "84", label = "Hari")
-                        CountdownBox(number = "02", label = "Jam")
-                        CountdownBox(number = "17", label = "Menit")
-                        CountdownBox(number = "$countdownSeconds", label = "Detik")
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    LinearProgressIndicator(
-                        progress = { 0.65f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)),
-                        color = MaterialTheme.colorScheme.secondary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Text(
-                        text = "Perkiraan: Ahad, 7 Februari 2027",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "Sumber Data: API Resmi KHGT Muhammadiyah",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                )
+                Text(
+                    text = "Majelis Tarjih dan Tajdid PP Muhammadiyah",
+                    fontSize = 9.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                )
             }
         }
     }
 
-    // Dialog Catat Puasa
-    if (showPuasaDialog) {
-        val puasaOptions = listOf(
-            "Puasa Senin - Kamis",
-            "Puasa Ayyamul Bidh",
-            "Puasa Ramadhan",
-            "Puasa Daud",
-            "Puasa Qadha / Nadzar",
-            "Puasa Sunnah Lainnya"
+    // ==================== DIALOG DETAIL TANGGAL ====================
+    selectedDayDetail?.let { day ->
+        AlertDialog(
+            onDismissRequest = { selectedDayDetail = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Event,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Detail Tanggal KHGT",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DetailRow(label = "Tanggal Masehi", value = "${day.masehiDay} ${monthCalendar?.monthTitleMasehi ?: ""}")
+                    DetailRow(label = "Tanggal Hijriah", value = "${toArabicDigits(day.hijriDay)} ${day.hijriMonthName} ${toArabicDigits(day.hijriYear)} H KHGT")
+                    if (day.events.isNotEmpty()) {
+                        DetailRow(label = "Peristiwa", value = day.events.joinToString(", "))
+                    }
+                    if (day.fastingType != null) {
+                        DetailRow(label = "Puasa Sunnah", value = day.fastingType)
+                    }
+                    if (day.isToday) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Hari ini",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(6.dp),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { selectedDayDetail = null }) {
+                    Text("Tutup", fontWeight = FontWeight.Bold)
+                }
+            }
         )
+    }
+
+    // ==================== DIALOG CATAT PUASA ====================
+    if (showPuasaDialog) {
+        val todayKhgt = remember(todayKey) { xpRepo.resolveKhgtDay(todayKey) }
+        val isRamadanPeriod = todayKhgt?.isRamadan == true
+        val isAyyamulBidhToday = todayKhgt?.isAyyamulBidh == true && !isRamadanPeriod
+        val isSeninKamisToday = todayKhgt?.isSeninKamis == true && !isRamadanPeriod
+
+        val puasaOptions = buildList {
+            if (isRamadanPeriod) {
+                add("Puasa Ramadhan")
+            }
+            add("Puasa Senin - Kamis")
+            add("Puasa Ayyamul Bidh")
+            add("Puasa Daud")
+            add("Puasa Qadha / Nadzar")
+            add("Puasa Sunnah Lainnya")
+        }
         AlertDialog(
             onDismissRequest = { showPuasaDialog = false },
             title = { Text("Catat Puasa Hari Ini", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (todayKhgt != null) {
+                        Text(
+                            text = "Kalender KHGT: ${todayKhgt.hijriFormatted}",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     puasaOptions.forEach { type ->
+                        val xpEligible = when (type) {
+                            "Puasa Ramadhan" -> isRamadanPeriod
+                            "Puasa Ayyamul Bidh" -> isAyyamulBidhToday
+                            "Puasa Senin - Kamis" -> isSeninKamisToday
+                            else -> false
+                        }
+                        val enabledOption = when (type) {
+                            "Puasa Ramadhan" -> isRamadanPeriod
+                            "Puasa Ayyamul Bidh" -> isAyyamulBidhToday
+                            "Puasa Senin - Kamis" -> isSeninKamisToday
+                            else -> true
+                        }
+                        val statusBadge = when (type) {
+                            "Puasa Ramadhan" -> if (isRamadanPeriod) "+10 XP" else "Hanya Ramadhan"
+                            "Puasa Ayyamul Bidh" -> if (isAyyamulBidhToday) "+10 XP" else "Tgl 13-15 H"
+                            "Puasa Senin - Kamis" -> if (isSeninKamisToday) "+10 XP" else "Senin / Kamis"
+                            else -> "0 XP"
+                        }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            color = if (xpEligible) Color(0xFF7E57C2).copy(alpha = 0.14f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (enabledOption) 0.5f else 0.25f),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    repository.setPuasaChecked(todayKey, true, type)
-                                    refreshKey++
+                                .clickable(enabled = enabledOption) {
+                                    trackerRepo.setPuasaChecked(todayKey, true, type)
+                                    val xpRes = when (type) {
+                                        "Puasa Ramadhan" -> xpRepo.recordPuasaRamadhan(todayKhgt)
+                                        "Puasa Ayyamul Bidh", "Puasa Senin - Kamis" -> xpRepo.recordPuasaSunnah(type, todayKhgt)
+                                        else -> null
+                                    }
+                                    prayerCheckinRefreshKey++
                                     showPuasaDialog = false
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(xpRes?.message ?: "$type berhasil dicatat")
+                                    }
                                 }
                         ) {
-                            Text(
-                                text = type,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                    if (isFastingToday) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        TextButton(
-                            onClick = {
-                                repository.setPuasaChecked(todayKey, false, "")
-                                refreshKey++
-                                showPuasaDialog = false
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Batalkan / Hapus Catatan Puasa Hari Ini", color = MaterialTheme.colorScheme.error)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = type,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (enabledOption) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                )
+                                Text(
+                                    text = statusBadge,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (xpEligible) Color(0xFF7E57C2) else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -432,23 +765,10 @@ fun IslamicCalendarScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showPuasaDialog = false }) {
-                    Text("Tutup")
+                    Text("Batal")
                 }
             }
         )
-    }
-}
-
-@Composable
-private fun LegendBadge(color: Color, text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .background(color, CircleShape)
-        )
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(text = text, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -457,24 +777,63 @@ private fun CountdownBox(number: String, label: String) {
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
-        modifier = Modifier.width(68.dp)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)),
+        shadowElevation = 1.dp
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = number,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.secondary
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Black,
+                color = MaterialTheme.colorScheme.primary
             )
             Text(
                 text = label,
                 fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+}
+
+@Composable
+private fun LegendBadge(color: Color, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .background(color, CircleShape)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = text,
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End
+        )
     }
 }

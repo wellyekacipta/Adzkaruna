@@ -415,21 +415,21 @@ private fun buildHtmlDocument(
               let dx = endX - startX;
               let dy = endY - startY;
 
-              // Swipe horizontal kiri / kanan
-              if (hasMoved && Math.abs(dx) > 35 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+              // Swipe horizontal kiri / kanan (Arah Mushaf: Kanan = Hal. Berikutnya, Kiri = Hal. Sebelumnya)
+              if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.4) {
                 window.clearAyahHighlights();
-                if (dx < 0) {
-                  // Geser ke kiri -> Halaman berikutnya (angka bertambah)
+                if (dx > 0) {
+                  // Swipe ke kanan -> Halaman berikutnya (angka bertambah)
                   if (window.AndroidBridge) AndroidBridge.onSwipeNext();
                 } else {
-                  // Geser ke kanan -> Halaman sebelumnya (angka berkurang)
+                  // Swipe ke kiri -> Halaman sebelumnya (angka berkurang)
                   if (window.AndroidBridge) AndroidBridge.onSwipePrev();
                 }
                 return;
               }
 
               // Ketuk biasa (Tap to Full Screen / Toggle Immersive)
-              if (!hasMoved) {
+              if (Math.abs(dx) < 25 && Math.abs(dy) < 25) {
                 window.clearAyahHighlights();
                 if (window.AndroidBridge) {
                   AndroidBridge.onTapToggleFullscreen();

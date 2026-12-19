@@ -39,6 +39,7 @@ import com.example.doaharianmuslimin.data.AppThemeMode
 import com.example.doaharianmuslimin.data.DoaRepository
 import com.example.doaharianmuslimin.data.PreferencesManager
 import com.example.doaharianmuslimin.data.model.ArabicFontStyle
+import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
 import com.example.doaharianmuslimin.ui.theme.PrimaryTosca
 import kotlinx.coroutines.launch
@@ -53,6 +54,7 @@ fun ProfileScreen(
     totalFavorites: Int,
     onSelectDoa: ((Int) -> Unit)? = null,
     onNavigateToQuran: (() -> Unit)? = null,
+    onOpenXpScreen: (() -> Unit)? = null,
     currentArabicFontStyle: ArabicFontStyle? = null,
     onArabicFontStyleChange: ((ArabicFontStyle) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -61,12 +63,17 @@ fun ProfileScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val prefs = remember { PreferencesManager(context) }
+    val xpRepo = remember { XpRepository.getInstance(context) }
+    val xpStateVersion by xpRepo.stateVersion.collectAsState()
+    val xpStats = remember(xpStateVersion) { xpRepo.getAccountStats() }
+    val xpBadges = remember(xpStateVersion) { xpRepo.getBadgeStates() }
+    val lastSignedAccount = remember(xpStateVersion) { xpRepo.getLastSignedInAccount() }
 
     val initialStyle = currentArabicFontStyle ?: remember { prefs.getArabicFontStyle() }
     var arabicFontStyle by remember(currentArabicFontStyle) { mutableStateOf(initialStyle) }
     var showArabicFontDialog by remember { mutableStateOf(false) }
 
-    var currentUserName by remember { mutableStateOf(prefs.getUserName()) }
+    var currentUserName by remember(xpStats.account.displayName) { mutableStateOf(xpStats.account.displayName) }
     var showEditNameDialog by remember { mutableStateOf(false) }
     var nameInput by remember { mutableStateOf("") }
 
@@ -216,31 +223,77 @@ fun ProfileScreen(
                             }
 
                             Text(
-                                text = "Akun Tamu (Data Tersimpan di HP)",
+                                text = if (xpStats.account.isLoggedIn && !xpStats.account.email.isNullOrBlank()) {
+                                    "${xpStats.account.email} • Tersinkronisasi"
+                                } else {
+                                    "Akun Tamu (Data Tersimpan di Database Lokal)"
+                                },
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            // Google Sign-In Button
-                            OutlinedButton(
-                                onClick = { showGoogleLoginDialog = true },
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AccountCircle,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Masuk dengan Akun Google",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                            if (xpStats.account.isLoggedIn) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            xpRepo.syncAccountNow()
+                                            coroutineScope.launch {
+                                                snackbarHostState.showSnackbar("Data XP, streak, dan badge berhasil disinkronkan.")
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CloudSync,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Sinkronkan", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            val guest = xpRepo.logoutAccount()
+                                            currentUserName = guest.displayName
+                                            coroutineScope.launch {
+                                                snackbarHostState.showSnackbar("Logout berhasil. XP & pencapaian akun tetap tersimpan aman.")
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("Logout", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            } else {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = { showGoogleLoginDialog = true },
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.AccountCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (lastSignedAccount != null) "Masuk Kembali (${lastSignedAccount.email})" else "Masuk / Sinkronkan Akun",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
                             }
 
                             Spacer(modifier = Modifier.height(14.dp))
@@ -338,6 +391,79 @@ fun ProfileScreen(
                         }
                     }
                 }
+
+            // ==================== LEVEL & PENCAPAIAN (XP CARD) ====================
+            item {
+                val unlockedCount = remember(xpBadges) { xpBadges.count { it.isUnlocked } }
+                val levelText = if (xpStats.levelProgress.isMaxLevel) "LEVEL MAX" else "Level ${xpStats.levelProgress.level}"
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onOpenXpScreen?.invoke() },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF18142B)),
+                    border = BorderStroke(1.dp, Color(0xFF9F6EFF).copy(alpha = 0.5f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xFF6B3DF2).copy(alpha = 0.3f),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Bolt,
+                                            contentDescription = null,
+                                            tint = AccentGold,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = levelText,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFF7F5FF)
+                                    )
+                                    Text(
+                                        text = "${xpStats.levelProgress.totalXp} XP • Streak ${xpStats.currentStreak} hari • $unlockedCount/${xpBadges.size} Badge",
+                                        fontSize = 11.5.sp,
+                                        color = Color(0xFFD0B7FF)
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Buka Level & Pencapaian",
+                                tint = Color(0xFFD0B7FF)
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { xpStats.levelProgress.progressFraction },
+                            color = Color(0xFF9F6EFF),
+                            trackColor = Color(0xFF2D244D),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                        )
+                    }
+                }
+            }
 
             // ==================== RIWAYAT & FAVORIT ====================
             item {
@@ -658,6 +784,7 @@ fun ProfileScreen(
                     onClick = {
                         val savedName = nameInput.trim().ifBlank { "Hamba Allah" }
                         prefs.setUserName(savedName)
+                        xpRepo.updateActiveAccountName(savedName)
                         currentUserName = savedName
                         showEditNameDialog = false
                         coroutineScope.launch {
@@ -1330,8 +1457,10 @@ fun ProfileScreen(
         )
     }
 
-    // ==================== DIALOG GOOGLE SIGN-IN INFO ====================
+    // ==================== DIALOG MASUK / SINKRONISASI AKUN ====================
     if (showGoogleLoginDialog) {
+        var emailInput by remember(lastSignedAccount) { mutableStateOf(lastSignedAccount?.email ?: "") }
+        var accountNameInput by remember(lastSignedAccount) { mutableStateOf(lastSignedAccount?.displayName ?: currentUserName) }
         AlertDialog(
             onDismissRequest = { showGoogleLoginDialog = false },
             title = {
@@ -1342,27 +1471,55 @@ fun ProfileScreen(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Masuk dengan Google", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("Masuk & Sinkronkan Akun", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
             },
             text = {
-                Text(
-                    text = "Fitur masuk dengan Google memungkinkan pencadangan otomatis doa favorit, riwayat baca Al-Qur'an, dan sinkronisasi antar perangkat.\n\nSaat ini Anda berada dalam Mode Tamu Offline (100% data tersimpan aman di HP ini).",
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Masuk untuk menghubungkan dan mempertahankan seluruh XP, Level, Streak, Riwayat, dan Badge pada akun Anda. XP tetap tersimpan saat logout.",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = emailInput,
+                        onValueChange = { emailInput = it },
+                        label = { Text("Email Akun") },
+                        placeholder = { Text("contoh@gmail.com") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    OutlinedTextField(
+                        value = accountNameInput,
+                        onValueChange = { accountNameInput = it },
+                        label = { Text("Nama Tampilan") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showGoogleLoginDialog = false
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar("Akun Tamu telah aktif secara otomatis!")
+                        val trimmedEmail = emailInput.trim()
+                        if (trimmedEmail.contains("@")) {
+                            val signed = xpRepo.signInWithAccount(trimmedEmail, accountNameInput)
+                            currentUserName = signed.displayName
+                            showGoogleLoginDialog = false
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Masuk sebagai ${signed.email}. Data XP tersinkronisasi!")
+                            }
+                        } else {
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Masukkan alamat email yang valid.")
+                            }
                         }
                     }
                 ) {
-                    Text("Lanjutkan Sebagai Tamu")
+                    Text("Masuk & Sinkronkan")
                 }
             },
             dismissButton = {

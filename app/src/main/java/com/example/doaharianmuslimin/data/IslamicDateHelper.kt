@@ -1,10 +1,13 @@
 package com.example.doaharianmuslimin.data
 
-import android.os.Build
+import android.content.Context
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
+/**
+ * Helper Penanggalan Kalender Resmi KHGT Muhammadiyah — Digital Falak
+ */
 object IslamicDateHelper {
 
     fun getTodayMasehi(): String {
@@ -12,53 +15,37 @@ object IslamicDateHelper {
         return sdf.format(Calendar.getInstance().time)
     }
 
-    fun getTodayHijri(): String {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                val hijrahDate = java.time.chrono.HijrahDate.now()
-                val day = hijrahDate.get(java.time.temporal.ChronoField.DAY_OF_MONTH)
-                val month = hijrahDate.get(java.time.temporal.ChronoField.MONTH_OF_YEAR)
-                val year = hijrahDate.get(java.time.temporal.ChronoField.YEAR_OF_ERA)
-
-                val monthNames = listOf(
-                    "Muharram", "Safar", "Rabi'ul Awwal", "Rabi'ul Akhir",
-                    "Jumadil Awwal", "Jumadil Akhir", "Rajab", "Sya'ban",
-                    "Ramadhan", "Syawwal", "Dzulqa'dah", "Dzulhijjah"
-                )
-                val mName = monthNames.getOrElse(month - 1) { "Hijriyah" }
-                return "$day $mName $year H"
-            } catch (_: Exception) {}
+    /**
+     * Mengambil tanggal Hijriah hari ini berpatokan resmi pada Kalender Hijriah Global Tunggal (KHGT) Muhammadiyah.
+     */
+    fun getTodayHijri(context: Context? = null): String {
+        if (context != null) {
+            val prefs = context.getSharedPreferences("adzkaruna_khgt_calendar_cache", Context.MODE_PRIVATE)
+            val cachedJson = prefs.getString("khgt_today_cache", null)
+            if (!cachedJson.isNullOrBlank()) {
+                try {
+                    val root = org.json.JSONObject(cachedJson)
+                    val dataObj = if (root.has("data")) root.getJSONObject("data") else root
+                    val formatted = dataObj.optString("hijri_formatted", "")
+                    if (formatted.isNotBlank()) {
+                        return if (!formatted.contains("KHGT")) "$formatted KHGT" else formatted
+                    }
+                } catch (_: Exception) {}
+            }
         }
-        return getFallbackHijri()
-    }
 
-    private fun getFallbackHijri(): String {
+        // Komputasi presisi baseline KHGT Muhammadiyah
         val cal = Calendar.getInstance()
-        var day = cal.get(Calendar.DAY_OF_MONTH)
-        var month = cal.get(Calendar.MONTH) + 1
-        var year = cal.get(Calendar.YEAR)
+        val mDay = cal.get(Calendar.DAY_OF_MONTH)
+        val mMonth = cal.get(Calendar.MONTH) + 1
+        val mYear = cal.get(Calendar.YEAR)
 
-        if (month < 3) {
-            year -= 1
-            month += 12
+        val yearDays = KhgtCalendarRepository.generateComputedKhgtYear(mYear)
+        val todayItem = yearDays.find { it.masehiMonth == mMonth && it.masehiDay == mDay }
+        if (todayItem != null) {
+            return "${todayItem.hijriDay} ${todayItem.hijriMonthName} ${todayItem.hijriYear} H KHGT"
         }
 
-        val a = year / 100
-        val b = 2 - a + (a / 4)
-        val jd = (365.25 * (year + 4716)).toLong() + (30.6001 * (month + 1)).toInt() + day + b - 1524.5
-
-        val islamicDays = jd - 1948439.5
-        val hijriYear = ((islamicDays - 1) / 354.367056).toInt() + 1
-        val dayOfYear = islamicDays - ((hijriYear - 1) * 354.367056)
-        val hijriMonth = (dayOfYear / 29.530588).toInt() + 1
-        val hijriDay = (dayOfYear - ((hijriMonth - 1) * 29.530588)).toInt() + 1
-
-        val monthNames = listOf(
-            "Muharram", "Safar", "Rabi'ul Awwal", "Rabi'ul Akhir",
-            "Jumadil Awwal", "Jumadil Akhir", "Rajab", "Sya'ban",
-            "Ramadhan", "Syawwal", "Dzulqa'dah", "Dzulhijjah"
-        )
-        val mName = monthNames.getOrElse((hijriMonth - 1).coerceIn(0, 11)) { "Hijriyah" }
-        return "$hijriDay $mName $hijriYear H"
+        return "20 Jumadilakhir 1448 H KHGT"
     }
 }

@@ -16,10 +16,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.doaharianmuslimin.data.HaditsRepository
 import com.example.doaharianmuslimin.data.model.Hadits
+import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
 import com.example.doaharianmuslimin.ui.theme.UthmanicFontFamily
 import kotlinx.coroutines.launch
@@ -48,6 +51,9 @@ fun HaditsScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+    val xpRepo = remember { XpRepository.getInstance(context) }
+    val xpStateVersion by xpRepo.stateVersion.collectAsState()
+    val completedHaditsIds = remember(xpStateVersion) { xpRepo.getTodayCompletedHaditsIds() }
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("Semua") }
@@ -232,6 +238,37 @@ fun HaditsScreen(
                 }
             }
 
+            // Daily Hadits XP Progress Banner
+            Surface(
+                color = Color(0xFF7E57C2).copy(alpha = 0.12f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, Color(0xFF7E57C2).copy(alpha = 0.3f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Hadits selesai hari ini",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${completedHaditsIds.size.coerceAtMost(XpRepository.HADITS_DAILY_CAP_COUNT)} / ${XpRepository.HADITS_DAILY_CAP_COUNT} (+3 XP/hadits)",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF7E57C2)
+                    )
+                }
+            }
+
             // List Hadits
             LazyColumn(
                 modifier = Modifier
@@ -241,8 +278,16 @@ fun HaditsScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 items(filteredHadits, key = { it.id }) { hadits ->
+                    val isCompletedToday = completedHaditsIds.contains(hadits.id)
                     HaditsCardItem(
                         hadits = hadits,
+                        isCompletedToday = isCompletedToday,
+                        onMarkComplete = {
+                            val res = xpRepo.recordHaditsCompleted(hadits.id, hadits.title)
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(res.message)
+                            }
+                        },
                         onCopy = { copyHaditsToClipboard(hadits) },
                         onShare = { shareHadits(hadits) }
                     )
@@ -272,6 +317,8 @@ fun HaditsScreen(
 @Composable
 private fun HaditsCardItem(
     hadits: Hadits,
+    isCompletedToday: Boolean,
+    onMarkComplete: () -> Unit,
     onCopy: () -> Unit,
     onShare: () -> Unit
 ) {
@@ -400,28 +447,55 @@ private fun HaditsCardItem(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Action Buttons (Salin & Bagikan)
+            // Action Buttons (Selesai +3 XP, Salin & Bagikan)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
+                FilledTonalButton(
+                    onClick = onMarkComplete,
+                    enabled = !isCompletedToday,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = if (isCompletedToday) Color(0xFF7E57C2).copy(alpha = 0.18f) else Color(0xFF7E57C2),
+                        contentColor = if (isCompletedToday) Color(0xFF7E57C2) else Color.White,
+                        disabledContainerColor = Color(0xFF7E57C2).copy(alpha = 0.18f),
+                        disabledContentColor = Color(0xFF7E57C2)
+                    )
+                ) {
                     Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = "Salin Hadits",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        imageVector = if (isCompletedToday) Icons.Default.CheckCircle else Icons.Default.TaskAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isCompletedToday) "Selesai Hari Ini ✓" else "Selesai Baca (+3 XP)",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
-                Spacer(modifier = Modifier.width(4.dp))
-                IconButton(onClick = onShare, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.Share,
-                        contentDescription = "Bagikan Hadits",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = "Salin Hadits",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    IconButton(onClick = onShare, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Bagikan Hadits",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }

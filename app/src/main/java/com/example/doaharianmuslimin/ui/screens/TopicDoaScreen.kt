@@ -1,5 +1,6 @@
 package com.example.doaharianmuslimin.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +14,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -42,14 +45,67 @@ data class TopicItem(
     val keyword: String? = null
 )
 
-// Static topics & shapes to prevent re-allocation on every recomposition
-private val StaticTopics = listOf(
-    TopicItem("Doa Sebelum Tidur dan Bangun Tidur", "Koleksi lengkap 21 doa sebelum dan bangun tidur", Icons.Default.Bedtime, matchingCategory = DoaCategory.TIDUR),
-    TopicItem("Doa Masuk dan Keluar Kamar Mandi", "Koleksi 2 doa masuk dan keluar WC / kamar mandi", Icons.Default.MeetingRoom, matchingCategory = DoaCategory.KAMAR_MANDI),
-    TopicItem("Doa Seputar Wudhu", "Koleksi 4 doa sebelum dan setelah wudhu", Icons.Default.WaterDrop, matchingCategory = DoaCategory.WUDHU),
-    TopicItem("Doa Mengenakan dan Melepas Pakaian", "Koleksi 5 doa mengenakan & melepas pakaian", Icons.Default.Checkroom, matchingCategory = DoaCategory.PAKAIAN),
-    TopicItem("Doa Masuk dan Keluar Rumah", "Koleksi 7 doa seputar masuk dan keluar rumah", Icons.Default.Home, matchingCategory = DoaCategory.RUMAH)
-)
+private fun iconForCategory(category: DoaCategory): ImageVector = when (category) {
+    DoaCategory.TIDUR -> Icons.Default.Bedtime
+    DoaCategory.KAMAR_MANDI -> Icons.Default.MeetingRoom
+    DoaCategory.WUDHU -> Icons.Default.WaterDrop
+    DoaCategory.PAKAIAN -> Icons.Default.Checkroom
+    DoaCategory.RUMAH -> Icons.Default.Home
+    DoaCategory.MASJID -> Icons.Default.Mosque
+    DoaCategory.ADZAN -> Icons.Default.NotificationsActive
+    DoaCategory.MAKAN -> Icons.Default.Restaurant
+    DoaCategory.PUASA -> Icons.Default.Schedule
+    DoaCategory.RAMADHAN -> Icons.Default.NightsStay
+    DoaCategory.HARI_RAYA -> Icons.Default.Celebration
+    DoaCategory.ANGIN_PETIR_HUJAN -> Icons.Default.Thunderstorm
+    DoaCategory.PENGANTIN -> Icons.Default.Favorite
+    DoaCategory.SAKIT -> Icons.Default.Healing
+    DoaCategory.ORANG_SAKIT -> Icons.Default.LocalHospital
+    DoaCategory.SAKARATULMAUT -> Icons.Default.HourglassBottom
+    DoaCategory.JENAZAH -> Icons.AutoMirrored.Filled.MenuBook
+    DoaCategory.KESEDIHAN_KESULITAN -> Icons.Default.MoodBad
+    DoaCategory.MENYENANGKAN_MENYEDIHKAN -> Icons.Default.SyncAlt
+    DoaCategory.UTANG_HARTA -> Icons.Default.AccountBalanceWallet
+    DoaCategory.SAFAR -> Icons.Default.FlightTakeoff
+    DoaCategory.SETAN_DAJAL -> Icons.Default.Shield
+    DoaCategory.AKHLAK_MULIA -> Icons.Default.AutoAwesome
+    DoaCategory.SURGA_NERAKA -> Icons.Default.WbSunny
+    DoaCategory.ORANG_TUA -> Icons.Default.People
+    DoaCategory.ISTRI_ANAK -> Icons.Default.FamilyRestroom
+    DoaCategory.ANAK_BARU_LAHIR -> Icons.Default.ChildCare
+    DoaCategory.KETEGUHAN_HATI -> Icons.Default.Psychology
+    DoaCategory.AMPUNAN_RAHMAT -> Icons.Default.VolunteerActivism
+    DoaCategory.KEMUSYRIKAN -> Icons.Default.Warning
+    DoaCategory.EMPAT_PERKARA -> Icons.Default.Security
+    DoaCategory.KECELAKAAN_KEMATIAN -> Icons.Default.ReportProblem
+    DoaCategory.ILMU -> Icons.Default.School
+    DoaCategory.KEBAIKAN -> Icons.Default.ThumbUp
+    DoaCategory.PERLINDUNGAN_KEBURUKAN -> Icons.Default.GppGood
+    DoaCategory.KEBAIKAN_DAN_PERLINDUNGAN -> Icons.Default.VerifiedUser
+    DoaCategory.KAGUM -> Icons.Default.Visibility
+    DoaCategory.ADAB_BERDOA -> Icons.AutoMirrored.Filled.FormatListBulleted
+    DoaCategory.ISTIGFAR_TOBAT -> Icons.Default.Refresh
+    DoaCategory.KEUTAMAAN_ZIKIR -> Icons.Default.AutoStories
+    DoaCategory.BACAAN_ZIKIR -> Icons.Default.Spa
+    DoaCategory.MAJELIS -> Icons.Default.Groups
+    DoaCategory.MUSUH_PENGUASA -> Icons.Default.Gavel
+    DoaCategory.ORANG_ZALIM_KAFIR -> Icons.Default.Block
+    DoaCategory.HAJI_UMRAH -> Icons.Default.Public
+    DoaCategory.SUJUD_TILAWAH -> Icons.Default.Bookmark
+    DoaCategory.DALAM_SHALAT -> Icons.Default.AccessibilityNew
+    DoaCategory.BACAAN_UCAPAN_SHALAT -> Icons.Default.RecordVoiceOver
+    DoaCategory.IFTITAH -> Icons.Default.SelfImprovement
+    DoaCategory.TAAWUZ -> Icons.Default.Shield
+    DoaCategory.RUKUK -> Icons.Default.AccessibilityNew
+    DoaCategory.IKTIDAL -> Icons.Default.AccessibilityNew
+    DoaCategory.SUJUD -> Icons.Default.AccessibilityNew
+    DoaCategory.DUDUK_ANTARA_DUA_SUJUD -> Icons.Default.SelfImprovement
+    DoaCategory.TASYAHUD -> Icons.AutoMirrored.Filled.MenuBook
+    DoaCategory.SHALAWAT_TASYAHUD -> Icons.Default.Star
+    DoaCategory.SETELAH_TASYAHUD_AKHIR -> Icons.Default.AutoAwesome
+    DoaCategory.SALAM_SHALAT -> Icons.Default.DoneAll
+    DoaCategory.ZIKIR_SETELAH_SHALAT -> Icons.Default.Spa
+}
 
 private val TopicCardShape = RoundedCornerShape(14.dp)
 private val TopicIconShape = RoundedCornerShape(12.dp)
@@ -70,13 +126,35 @@ fun TopicDoaScreen(
     val prefs = remember { PreferencesManager(context) }
     var arabicFontSize by remember { mutableFloatStateOf(prefs.getArabicFontSize()) }
     var showLatin by remember { mutableStateOf(prefs.isShowLatin()) }
+    val arabicFontStyle = remember { prefs.getArabicFontStyle() }
     var detailDoa by remember { mutableStateOf<Doa?>(null) }
 
     var selectedTopic by remember { mutableStateOf<TopicItem?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
 
-    val topics = StaticTopics
+    BackHandler(enabled = selectedTopic != null || isSearchActive) {
+        if (isSearchActive) {
+            isSearchActive = false
+            searchQuery = ""
+        } else if (selectedTopic != null) {
+            selectedTopic = null
+        }
+    }
+
+    val topics = remember {
+        val countsByCategory = DoaRepository.doaList.groupingBy { it.category }.eachCount()
+        DoaCategory.entries.mapNotNull { category ->
+            val count = countsByCategory[category] ?: 0
+            if (count == 0) null
+            else TopicItem(
+                title = category.title,
+                description = "Koleksi lengkap $count doa & panduan",
+                icon = iconForCategory(category),
+                matchingCategory = category
+            )
+        }
+    }
 
     Scaffold(
         modifier = modifier
@@ -105,7 +183,7 @@ fun TopicDoaScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (selectedTopic == null) "Pilih topik kebutuhan doa Anda" else "Daftar Doa Pilihan",
+                                    text = if (selectedTopic == null) "Pilih kategori dari ${topics.size} topik (${DoaRepository.doaList.size} doa)" else "Daftar Doa Pilihan",
                                     fontSize = 9.5.sp,
                                     color = Color.White.copy(alpha = 0.85f),
                                     maxLines = 1,
@@ -448,7 +526,8 @@ fun TopicDoaScreen(
             onToggleLatin = { newShow ->
                 showLatin = newShow
                 prefs.setShowLatin(newShow)
-            }
+            },
+            arabicFontFamily = arabicFontStyle.fontFamily
         )
     }
 }
@@ -504,7 +583,7 @@ private fun TopicDoaListItem(
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))

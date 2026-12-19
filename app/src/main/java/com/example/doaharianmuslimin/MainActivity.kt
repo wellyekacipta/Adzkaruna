@@ -17,7 +17,10 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import com.example.doaharianmuslimin.data.AppThemeMode
 import com.example.doaharianmuslimin.data.PreferencesManager
+import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.service.AdhanReminderHelper
+import com.example.doaharianmuslimin.service.MurotalPlayerManager
+import com.example.doaharianmuslimin.service.StreakReminderHelper
 import com.example.doaharianmuslimin.ui.screens.HomeScreen
 import com.example.doaharianmuslimin.ui.screens.SplashScreen
 import com.example.doaharianmuslimin.ui.theme.DoaHarianMusliminTheme
@@ -48,6 +51,11 @@ class MainActivity : ComponentActivity() {
         // Initialize Adhan Notification Channel & Schedule Prayers in Background
         AdhanReminderHelper.createNotificationChannel(this)
         AdhanReminderHelper.scheduleAllPrayerAlarms(this)
+
+        // Initialize XP Engine, Murotal real-duration tracker & Streak Reminder (default 21:00)
+        XpRepository.getInstance(this).evaluateStreakForCurrentDate()
+        MurotalPlayerManager.init(this)
+        StreakReminderHelper.scheduleReminder(this)
 
         setContent {
             val prefs = remember { PreferencesManager(this@MainActivity) }

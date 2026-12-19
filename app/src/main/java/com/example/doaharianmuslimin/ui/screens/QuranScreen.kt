@@ -52,6 +52,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -80,6 +82,8 @@ import androidx.compose.ui.unit.sp
 import com.example.doaharianmuslimin.data.PreferencesManager
 import com.example.doaharianmuslimin.data.MushafStyle
 import com.example.doaharianmuslimin.data.QuranRepository
+import com.example.doaharianmuslimin.data.TrackerRepository
+import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.data.model.ArabicFontStyle
 import com.example.doaharianmuslimin.data.model.MushafPageData
 import com.example.doaharianmuslimin.data.model.QuranAyat
@@ -138,11 +142,12 @@ fun QuranScreen(
     var clearHighlightTrigger by remember { mutableIntStateOf(0) }
     var isImmersiveBarsVisible by remember { mutableStateOf(true) }
 
-    LaunchedEffect(selectedSurah) {
-        onReadingModeChanged?.invoke(selectedSurah != null)
-    }
-
     val prefs = remember { PreferencesManager(context) }
+    val xpRepo = remember { XpRepository.getInstance(context) }
+    val trackerRepo = remember { TrackerRepository(context) }
+    val xpStateVersion by xpRepo.stateVersion.collectAsState()
+    val todayReadVerseKeys = remember(xpStateVersion) { xpRepo.getTodayReadQuranVerseKeys() }
+    val todayQuranVerseXp = remember(xpStateVersion) { xpRepo.getTodayQuranVerseXp() }
     val quranFontFamily = IndoPakFontFamily // Font Al-Qur'an Indo-Pak Asli
     var currentMushafStyle by remember { mutableStateOf(prefs.getMushafStyle()) }
     var showMushafStyleDialog by remember { mutableStateOf(false) }
@@ -156,8 +161,48 @@ fun QuranScreen(
     val sharedPrefs = remember { context.getSharedPreferences("adzkaruna_quran_prefs", Context.MODE_PRIVATE) }
     var lastReadPage by remember { mutableIntStateOf(sharedPrefs.getInt("last_read_page", 1)) }
     var lastReadSurah by remember { mutableStateOf(sharedPrefs.getString("last_read_surah", "Al-Fatihah") ?: "Al-Fatihah") }
-
     var currentMushafPage by remember { mutableIntStateOf(lastReadPage) }
+
+    var quranHistoryList by remember { mutableStateOf(prefs.getQuranReadingHistory()) }
+    var quranFavList by remember { mutableStateOf(prefs.getQuranFavorites()) }
+    var showConfirmClearQuranDialog by remember { mutableStateOf(false) }
+
+    val surahPagerState = rememberPagerState(
+        initialPage = ((selectedSurah?.number ?: 1) - 1).coerceIn(0, 113),
+        pageCount = { 114 }
+    )
+
+    // Sinkronisasi pager saat selectedSurah berubah dari luar (misal klik dari daftar surah)
+    LaunchedEffect(selectedSurah?.number) {
+        selectedSurah?.let { s ->
+            val targetIdx = (s.number - 1).coerceIn(0, 113)
+            if (surahPagerState.currentPage != targetIdx) {
+                surahPagerState.scrollToPage(targetIdx)
+            }
+        }
+    }
+
+    // Sinkronisasi saat user swipe HorizontalPager antar-surah
+    LaunchedEffect(surahPagerState.currentPage) {
+        if (selectedSurah != null) {
+            val targetNum = surahPagerState.currentPage + 1
+            if (selectedSurah?.number != targetNum) {
+                val targetMeta = QuranRepository.allSurahMeta.find { it.number == targetNum }
+                if (targetMeta != null) {
+                    selectedSurah = targetMeta
+                    val startPage = QuranRepository.getStartPageForSurah(targetNum)
+                    currentMushafPage = startPage
+                    prefs.addQuranReadingHistory(targetNum, targetMeta.name, startPage)
+                    prefs.recordQuranDailyPage(targetNum, targetMeta.name, startPage)
+                    quranHistoryList = prefs.getQuranReadingHistory()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(selectedSurah) {
+        onReadingModeChanged?.invoke(selectedSurah != null)
+    }
 
     LaunchedEffect(viewMode) {
         if (viewMode == QuranViewMode.PER_HALAMAN && !prefs.isMushafStyleChosen()) {
@@ -200,10 +245,6 @@ fun QuranScreen(
     // Audio Murottal Player for Ayat
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var isPlayingAyatAudio by remember { mutableStateOf(false) }
-
-    var quranHistoryList by remember { mutableStateOf(prefs.getQuranReadingHistory()) }
-    var quranFavList by remember { mutableStateOf(prefs.getQuranFavorites()) }
-    var showConfirmClearQuranDialog by remember { mutableStateOf(false) }
 
     // Menangani tombol kembali sistem Android di layar Al-Qur'an (kembali ke Home)
     BackHandler(enabled = true) {
@@ -945,7 +986,37 @@ fun QuranScreen(
                     }
                 }
 
-                if (isLoadingSurah) {
+                // Bilah Navigasi Surah (Surah Sebelumnya | Surah Aktif | Surah Berikutnya) Sesuai Referensi
+                AnimatedVisibility(
+                    visible = (viewMode == QuranViewMode.PER_BARIS || isImmersiveBarsVisible),
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    val currentSurahNum = if (viewMode == QuranViewMode.PER_HALAMAN) {
+                        QuranRepository.getSurahNumberForPage(currentMushafPage)
+                    } else {
+                        selectedSurah?.number ?: 1
+                    }
+                    SurahNavigationBar(
+                        currentSurahNumber = currentSurahNum,
+                        onNavigateToSurah = { targetNum ->
+                            val targetMeta = QuranRepository.allSurahMeta.find { it.number == targetNum }
+                            if (targetMeta != null) {
+                                if (viewMode == QuranViewMode.PER_HALAMAN) {
+                                    val startPage = QuranRepository.getStartPageForSurah(targetNum)
+                                    currentMushafPage = startPage
+                                    selectedSurah = targetMeta
+                                } else {
+                                    coroutineScope.launch {
+                                        surahPagerState.animateScrollToPage(targetNum - 1)
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+
+                if (isLoadingSurah && viewMode == QuranViewMode.PER_HALAMAN) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -967,7 +1038,7 @@ fun QuranScreen(
                             )
                         }
                     }
-                } else if (loadError != null && surah.ayats.isEmpty()) {
+                } else if (loadError != null && surah.ayats.isEmpty() && viewMode == QuranViewMode.PER_HALAMAN) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1005,376 +1076,46 @@ fun QuranScreen(
                     }
                 } else {
                     if (viewMode == QuranViewMode.PER_BARIS) {
-                        // ==================== MODE 1: QURAN PER BARIS (1 AYAT = 1 BARIS MANDIRI, QCF V4 TAJWID RESMI) ====================
-                        var qcfVerses by remember(surah.number) { mutableStateOf<List<QcfVerse>>(emptyList()) }
-                        var isLoadingVerses by remember(surah.number) { mutableStateOf(true) }
-                        val qcfFontsMap = remember(currentMushafStyle) { mutableStateMapOf<Int, FontFamily?>() }
-                        val isTajweed = currentMushafStyle == MushafStyle.TAJWEED
-
-                        // Font Halaman 1 (Basmalah Resmi Mushaf Madinah)
-                        var bismillahFont by remember(isTajweed) {
-                            mutableStateOf(QcfFontManager.getLoadedFont(1, isTajweed))
-                        }
-                        LaunchedEffect(isTajweed) {
-                            if (bismillahFont == null) {
-                                val f1 = QcfFontManager.getOrDownloadFont(context, 1, isTajweed = isTajweed)
-                                if (f1 != null) {
-                                    bismillahFont = f1
-                                    qcfFontsMap[1] = f1
-                                }
-                            }
-                        }
-
-                        LaunchedEffect(surah.number, currentMushafStyle) {
-                            isLoadingVerses = true
-                            val verses = QuranRepository.getSurahQcfVerses(surah.number, context)
-                            qcfVerses = verses
-                            isLoadingVerses = false
-
-                            val pages = verses.map { it.pageNumber }.distinct()
-                            pages.firstOrNull()?.let { firstPage ->
-                                if (qcfFontsMap[firstPage] == null) {
-                                    val firstFont = QcfFontManager.getOrDownloadFont(context, firstPage, isTajweed = isTajweed)
-                                    if (firstFont != null) {
-                                        qcfFontsMap[firstPage] = firstFont
+                        // ==================== MODE 1: QURAN PER BARIS (SWIPEABLE HORIZONTAL VIEW PAGER) ====================
+                        HorizontalPager(
+                            state = surahPagerState,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            beyondViewportPageCount = 1
+                        ) { pageIndex ->
+                            val pageSurahNumber = pageIndex + 1
+                            SurahPerBarisPage(
+                                surahNumber = pageSurahNumber,
+                                currentMushafStyle = currentMushafStyle,
+                                isDark = isDark,
+                                quranFavList = quranFavList,
+                                isPlayingAyatAudio = isPlayingAyatAudio,
+                                todayReadVerseKeys = todayReadVerseKeys,
+                                todayQuranVerseXp = todayQuranVerseXp,
+                                onMarkAyatRead = { sNum, sName, aNum ->
+                                    val vKey = "$sNum:$aNum"
+                                    val res = xpRepo.recordQuranVerseRead(vKey, sName, aNum)
+                                    Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                },
+                                onMarkPageComplete = { page, sName ->
+                                    val wasDone = xpRepo.isQuranPageCompletedToday(page)
+                                    val res = xpRepo.recordQuranPageCompleted(page, sName)
+                                    if (!wasDone && res.awarded) {
+                                        trackerRepo.addTilawahPages(1)
                                     }
-                                }
-                            }
-
-                            if (pages.size > 1) {
-                                for (p in pages.drop(1)) {
-                                    if (qcfFontsMap[p] == null) {
-                                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                                            val font = QcfFontManager.getOrDownloadFont(context, p, isTajweed = isTajweed)
-                                            if (font != null) {
-                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                                    qcfFontsMap[p] = font
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (isLoadingVerses && qcfVerses.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Text(
-                                        text = "Memuat ayat Al-Qur'an (QCF V4 Tajweed)...",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                // Basmalah Header (kecuali Al-Fatihah [1] yang ayat 1-nya sudah Basmalah, dan At-Taubah [9])
-                                if (surah.number != 1 && surah.number != 9) {
-                                    item(key = "bismillah_header_${surah.number}") {
-                                        Surface(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                                            shape = RoundedCornerShape(14.dp),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(14.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally
-                                            ) {
-                                                val isUsingBismillahQcf = bismillahFont != null
-                                                val styledBismillah = TajweedHelper.buildBismillahAnnotatedString(
-                                                    isTajweed = isTajweed,
-                                                    isDark = isDark,
-                                                    useQcfGlyphs = isUsingBismillahQcf,
-                                                    baseColor = if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
-                                                )
-                                                val activeBismillahFont = bismillahFont ?: MadinahFontFamily
-
-                                                Text(
-                                                    text = styledBismillah,
-                                                    fontFamily = activeBismillahFont,
-                                                    fontSize = 28.sp,
-                                                    fontWeight = FontWeight.Normal,
-                                                    lineHeight = 48.sp,
-                                                    style = TextStyle(
-                                                        textDirection = TextDirection.Rtl,
-                                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                                        lineHeightStyle = LineHeightStyle(
-                                                            alignment = LineHeightStyle.Alignment.Center,
-                                                            trim = LineHeightStyle.Trim.None
-                                                        )
-                                                    ),
-                                                    textAlign = TextAlign.Center
-                                                )
-                                                Spacer(modifier = Modifier.height(4.dp))
-                                                Text(
-                                                    text = "Dengan nama Allah Yang Maha Pengasih, Maha Penyayang",
-                                                    style = MaterialTheme.typography.bodySmall.copy(
-                                                        color = if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
-                                                    ),
-                                                    color = if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // SETIAP SATU AYAT = SATU BARIS MANDIRI (1 AYAT = 1 BARIS)
-                                items(qcfVerses, key = { "ayat_${it.surahNumber}_${it.verseNumber}" }) { ayat ->
-                                    val baseTextColor = if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
-                                    val pageFont = qcfFontsMap[ayat.pageNumber] ?: QcfFontManager.getLoadedFont(ayat.pageNumber, isTajweed)
-                                    val isUsingQcfFont = pageFont != null
-
-                                    LaunchedEffect(ayat.pageNumber, isTajweed) {
-                                        if (pageFont == null) {
-                                            val loaded = QcfFontManager.getOrDownloadFont(context, ayat.pageNumber, isTajweed)
-                                            if (loaded != null) {
-                                                qcfFontsMap[ayat.pageNumber] = loaded
-                                            }
-                                        }
-                                    }
-
-                                    // Bangun teks Arab ayat menggunakan font resmi QCF V4 Tajweed (code_v2) per kata
-                                    val ayatAnnotatedString = buildAnnotatedString {
-                                        if (ayat.words.isNotEmpty()) {
-                                            for ((index, word) in ayat.words.withIndex()) {
-                                                if (index > 0) append(" ")
-                                                val start = length
-                                                val glyph = if (isUsingQcfFont && word.codeV2.isNotBlank()) {
-                                                    word.codeV2
-                                                } else {
-                                                    word.textUthmani
-                                                }
-                                                append(glyph)
-                                                val end = length
-
-                                                val wordColor = if (word.charTypeName == "end") {
-                                                    // Rosette nomor ayat resmi Mushaf Madinah
-                                                    if (isDark) Color(0xFFFFCC80) else Color(0xFFBF360C)
-                                                } else if (isTajweed) {
-                                                    val rule = TajweedHelper.getDominantTajweedRule(word.textUthmaniTajweed)
-                                                    rule?.let { TajweedHelper.getRuleColor(it, isDark) } ?: baseTextColor
-                                                } else {
-                                                    baseTextColor
-                                                }
-
-                                                addStyle(
-                                                    SpanStyle(color = wordColor),
-                                                    start,
-                                                    end
-                                                )
-                                            }
-                                        } else {
-                                            // Fallback teks Utsmani jika words belum terurai
-                                            val styled = TajweedHelper.parseTajweed(
-                                                rawText = ayat.textTajweed.ifBlank { ayat.textUthmani },
-                                                isTajweed = isTajweed,
-                                                isDark = isDark,
-                                                baseColor = baseTextColor
-                                            )
-                                            append(styled)
-                                        }
-                                    }
-
-                                    val activeFont = pageFont ?: MadinahFontFamily
-                                    val matchedAyat = surah.ayats.find { it.number == ayat.verseNumber }
-
-                                    Card(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(16.dp),
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = MaterialTheme.colorScheme.surface
-                                        ),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                                        ),
-                                        elevation = CardDefaults.cardElevation(1.dp)
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(14.dp)
-                                        ) {
-                                            // Header Ayat: Nomor Ayat & Info Halaman + Tombol Aksi Cepat
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Surface(
-                                                        color = MaterialTheme.colorScheme.primary,
-                                                        shape = CircleShape,
-                                                        modifier = Modifier.size(28.dp)
-                                                    ) {
-                                                        Box(contentAlignment = Alignment.Center) {
-                                                            Text(
-                                                                text = "${ayat.verseNumber}",
-                                                                fontSize = 11.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = Color.White
-                                                            )
-                                                        }
-                                                    }
-                                                    Spacer(modifier = Modifier.width(8.dp))
-                                                    Surface(
-                                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                                                        shape = RoundedCornerShape(8.dp),
-                                                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                                                                contentDescription = null,
-                                                                modifier = Modifier.size(11.dp),
-                                                                tint = MaterialTheme.colorScheme.primary
-                                                            )
-                                                            Spacer(modifier = Modifier.width(3.dp))
-                                                            Text(
-                                                                text = "Hal. ${ayat.pageNumber}",
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                color = MaterialTheme.colorScheme.primary
-                                                            )
-                                                        }
-                                                    }
-                                                }
-
-                                                // Tombol Aksi Cepat (Tafsir, Audio, Salin, Favorit)
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    FilledTonalButton(
-                                                        onClick = {
-                                                            selectedTafsirSurahNumber = surah.number
-                                                            selectedTafsirSurahName = surah.name
-                                                            selectedAyatForTafsir = matchedAyat ?: QuranAyat(
-                                                                number = ayat.verseNumber,
-                                                                arabic = ayat.textUthmani,
-                                                                translation = ayat.translation,
-                                                                latin = ayat.latin,
-                                                                audioUrl = ayat.audioUrl,
-                                                                surahNumber = surah.number
-                                                            )
-                                                        },
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                        modifier = Modifier.height(28.dp)
-                                                    ) {
-                                                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(12.dp))
-                                                        Spacer(modifier = Modifier.width(4.dp))
-                                                        Text("Tafsir", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                                    }
-
-                                                    Spacer(modifier = Modifier.width(2.dp))
-
-                                                    if (ayat.audioUrl.isNotBlank()) {
-                                                        IconButton(
-                                                            onClick = { playAyatAudio(ayat.audioUrl) },
-                                                            modifier = Modifier.size(32.dp)
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = if (isPlayingAyatAudio) Icons.Default.Stop else Icons.Default.PlayArrow,
-                                                                contentDescription = "Audio",
-                                                                tint = MaterialTheme.colorScheme.primary,
-                                                                modifier = Modifier.size(17.dp)
-                                                            )
-                                                        }
-                                                    }
-
-                                                    IconButton(
-                                                        onClick = {
-                                                            matchedAyat?.let { copyAyat(it, surah.name) }
-                                                        },
-                                                        modifier = Modifier.size(32.dp)
-                                                    ) {
-                                                        Icon(
-                                                            Icons.Default.ContentCopy,
-                                                            contentDescription = "Salin",
-                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                    }
-
-                                                    IconButton(
-                                                        onClick = {
-                                                            val isAyatPageBookmarked = quranFavList.any { it.pageNumber == ayat.pageNumber }
-                                                            saveBookmark(ayat.pageNumber, surah.name, surah.number)
-                                                        },
-                                                        modifier = Modifier.size(32.dp)
-                                                    ) {
-                                                        val isAyatPageBookmarked = quranFavList.any { it.pageNumber == ayat.pageNumber }
-                                                        Icon(
-                                                            imageVector = if (isAyatPageBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                                            contentDescription = "Favorit",
-                                                            tint = AccentGold,
-                                                            modifier = Modifier.size(17.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-
-                                            Spacer(modifier = Modifier.height(14.dp))
-
-                                            // Teks Arab Ayat Mandiri (Khat Mushaf Madinah QCF V4 Tajweed)
-                                            Text(
-                                                text = ayatAnnotatedString,
-                                                fontFamily = activeFont,
-                                                fontSize = 24.sp,
-                                                fontWeight = FontWeight.Normal,
-                                                lineHeight = 44.sp,
-                                                style = TextStyle(
-                                                    textDirection = TextDirection.Rtl,
-                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                                    lineHeightStyle = LineHeightStyle(
-                                                        alignment = LineHeightStyle.Alignment.Center,
-                                                        trim = LineHeightStyle.Trim.None
-                                                    )
-                                                ),
-                                                textAlign = TextAlign.Right,
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-
-                                            if (ayat.latin.isNotBlank()) {
-                                                Spacer(modifier = Modifier.height(10.dp))
-                                                Text(
-                                                    text = ayat.latin,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontStyle = FontStyle.Italic,
-                                                    color = if (isDark) Color(0xFF80CBC4) else Color(0xFF004D40)
-                                                )
-                                            }
-
-                                            Spacer(modifier = Modifier.height(6.dp))
-
-                                            // Terjemahan Bahasa Indonesia Kemenag RI
-                                            Text(
-                                                text = ayat.translation,
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    color = if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
-                                                ),
-                                                color = if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                                    Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                },
+                                onPlayAyatAudio = { url -> playAyatAudio(url) },
+                                onSaveBookmark = { page, sName, sNum -> saveBookmark(page, sName, sNum) },
+                                onOpenTafsir = { sNum, sName, ayat ->
+                                    selectedTafsirSurahNumber = sNum
+                                    selectedTafsirSurahName = sName
+                                    selectedAyatForTafsir = ayat
+                                },
+                                onCopyAyat = { ayat, sName, sNum -> copyAyat(ayat, sName, sNum) },
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
                     } else {
                         // ==================== MODE 2: MUSHAF 15 BARIS PER HALAMAN RESMI (604 HALAMAN) ====================
@@ -1621,6 +1362,57 @@ fun QuranScreen(
                                                             fontSize = 8.5.sp,
                                                             fontWeight = FontWeight.Black,
                                                             color = if (cachedPageCount >= 600) Color(0xFF2E7D32) else Color(0xFFE65100),
+                                                            letterSpacing = 0.2.sp,
+                                                            style = TextStyle(
+                                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                                lineHeight = 9.sp
+                                                            )
+                                                        )
+                                                    }
+                                                }
+
+                                                // Tombol Selesai Halaman (+5 XP)
+                                                val isPageCompletedToday = remember(xpStateVersion, currentMushafPage) {
+                                                    xpRepo.isQuranPageCompletedToday(currentMushafPage)
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .border(
+                                                            0.8.dp,
+                                                            if (isPageCompletedToday) Color(0xFF7E57C2) else Color(0xFF7E57C2).copy(alpha = 0.8f),
+                                                            RoundedCornerShape(3.dp)
+                                                        )
+                                                        .background(
+                                                            if (isPageCompletedToday) Color(0xFF7E57C2).copy(alpha = 0.16f) else Color(0xFF7E57C2),
+                                                            shape = RoundedCornerShape(3.dp)
+                                                        )
+                                                        .clickable(enabled = !isPageCompletedToday) {
+                                                            val verseKeys = pageData?.versesMap?.keys?.toList() ?: emptyList()
+                                                            val res = xpRepo.recordQuranPageCompleted(currentMushafPage, currentSurahName, verseKeys)
+                                                            if (res.awarded) {
+                                                                trackerRepo.addTilawahPages(1)
+                                                            }
+                                                            Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                                        }
+                                                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (isPageCompletedToday) Icons.Default.CheckCircle else Icons.Default.TaskAlt,
+                                                            contentDescription = null,
+                                                            tint = if (isPageCompletedToday) Color(0xFF7E57C2) else Color.White,
+                                                            modifier = Modifier.size(10.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(3.dp))
+                                                        Text(
+                                                            text = if (isPageCompletedToday) "Selesai ✓" else "Selesai +5 XP",
+                                                            fontSize = 8.5.sp,
+                                                            fontWeight = FontWeight.Black,
+                                                            color = if (isPageCompletedToday) Color(0xFF7E57C2) else Color.White,
                                                             letterSpacing = 0.2.sp,
                                                             style = TextStyle(
                                                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -2036,7 +1828,28 @@ fun QuranScreen(
                                                                 }
                                                             }
 
-                                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                                val sheetVerseKey = "$ayatSurahNum:${ayatItem.number}"
+                                                                val isSheetAyatRead = todayReadVerseKeys.contains(sheetVerseKey)
+                                                                FilledTonalButton(
+                                                                    onClick = {
+                                                                        val res = xpRepo.recordQuranVerseRead(sheetVerseKey, ayatSurahName, ayatItem.number)
+                                                                        Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                                                    },
+                                                                    enabled = !isSheetAyatRead,
+                                                                    shape = RoundedCornerShape(6.dp),
+                                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                                    modifier = Modifier.height(28.dp),
+                                                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                                                        containerColor = if (isSheetAyatRead) Color(0xFF7E57C2).copy(alpha = 0.18f) else Color(0xFF7E57C2),
+                                                                        contentColor = if (isSheetAyatRead) Color(0xFF7E57C2) else Color.White,
+                                                                        disabledContainerColor = Color(0xFF7E57C2).copy(alpha = 0.18f),
+                                                                        disabledContentColor = Color(0xFF7E57C2)
+                                                                    )
+                                                                ) {
+                                                                    Text(if (isSheetAyatRead) "✓" else "+1 XP", fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                                                }
+
                                                                 FilledTonalButton(
                                                                     onClick = {
                                                                         selectedTafsirSurahNumber = ayatSurahNum
@@ -3000,6 +2813,620 @@ fun Mushaf15LinesView(
                 fontWeight = FontWeight.Bold,
                 color = if (isDark) Color(0xFFB0BEC5) else Color(0xFF5D4037)
             )
+        }
+    }
+}
+
+/**
+ * Bilah Navigasi Surah Horizontal:
+ * Menampilkan [ < ] Surah sebelumnya | Surah aktif (Hijau) | Surah berikutnya [ > ]
+ * Sesuai referensi gambar UI navigasi surah.
+ */
+@Composable
+fun SurahNavigationBar(
+    currentSurahNumber: Int,
+    onNavigateToSurah: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val prevSurah = remember(currentSurahNumber) {
+        if (currentSurahNumber > 1) QuranRepository.allSurahMeta.find { it.number == currentSurahNumber - 1 } else null
+    }
+    val currentSurah = remember(currentSurahNumber) {
+        QuranRepository.allSurahMeta.find { it.number == currentSurahNumber }
+    }
+    val nextSurah = remember(currentSurahNumber) {
+        if (currentSurahNumber < 114) QuranRepository.allSurahMeta.find { it.number == currentSurahNumber + 1 } else null
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 2.dp,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Tombol Navigasi Sebelumnya (<)
+            IconButton(
+                onClick = {
+                    if (prevSurah != null) onNavigateToSurah(prevSurah.number)
+                },
+                enabled = prevSurah != null,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ChevronLeft,
+                    contentDescription = "Surah Sebelumnya",
+                    tint = if (prevSurah != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            // Kolom Surah Sebelumnya
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = prevSurah != null) {
+                        prevSurah?.let { onNavigateToSurah(it.number) }
+                    }
+                    .padding(vertical = 2.dp, horizontal = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Surah sebelumnya",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = prevSurah?.name ?: "-",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (prevSurah != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Kolom Surah Aktif (Tengah - Hijau Primary)
+            Column(
+                modifier = Modifier
+                    .weight(1.15f)
+                    .padding(vertical = 2.dp, horizontal = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Surah aktif",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = currentSurah?.name ?: "-",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Kolom Surah Berikutnya
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = nextSurah != null) {
+                        nextSurah?.let { onNavigateToSurah(it.number) }
+                    }
+                    .padding(vertical = 2.dp, horizontal = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Surah berikutnya",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = nextSurah?.name ?: "-",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (nextSurah != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Tombol Navigasi Berikutnya (>)
+            IconButton(
+                onClick = {
+                    if (nextSurah != null) onNavigateToSurah(nextSurah.number)
+                },
+                enabled = nextSurah != null,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = "Surah Berikutnya",
+                    tint = if (nextSurah != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Halaman Baca Al-Qur'an Per Baris untuk tiap surah (QCF V4 Tajweed Resmi)
+ * Digunakan di dalam HorizontalPager antar surah.
+ */
+@Composable
+fun SurahPerBarisPage(
+    surahNumber: Int,
+    currentMushafStyle: MushafStyle,
+    isDark: Boolean,
+    quranFavList: List<com.example.doaharianmuslimin.data.QuranHistoryItem>,
+    isPlayingAyatAudio: Boolean,
+    todayReadVerseKeys: Set<String> = emptySet(),
+    todayQuranVerseXp: Int = 0,
+    onMarkAyatRead: (Int, String, Int) -> Unit = { _, _, _ -> },
+    onMarkPageComplete: (Int, String) -> Unit = { _, _ -> },
+    onPlayAyatAudio: (String) -> Unit,
+    onSaveBookmark: (Int, String, Int) -> Unit,
+    onOpenTafsir: (Int, String, QuranAyat) -> Unit,
+    onCopyAyat: (QuranAyat, String, Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val surahMeta = remember(surahNumber) {
+        QuranRepository.allSurahMeta.find { it.number == surahNumber }
+    }
+    val surahName = surahMeta?.name ?: ""
+
+    var qcfVerses by remember(surahNumber) { mutableStateOf<List<QcfVerse>>(emptyList()) }
+    var isLoadingVerses by remember(surahNumber) { mutableStateOf(true) }
+    val qcfFontsMap = remember(currentMushafStyle, surahNumber) { mutableStateMapOf<Int, FontFamily?>() }
+    val isTajweed = currentMushafStyle == MushafStyle.TAJWEED
+
+    // Font Halaman 1 (Basmalah Resmi Mushaf Madinah)
+    var bismillahFont by remember(isTajweed) {
+        mutableStateOf(QcfFontManager.getLoadedFont(1, isTajweed))
+    }
+    LaunchedEffect(isTajweed) {
+        if (bismillahFont == null) {
+            val f1 = QcfFontManager.getOrDownloadFont(context, 1, isTajweed = isTajweed)
+            if (f1 != null) {
+                bismillahFont = f1
+                qcfFontsMap[1] = f1
+            }
+        }
+    }
+
+    LaunchedEffect(surahNumber, currentMushafStyle) {
+        isLoadingVerses = true
+        val verses = QuranRepository.getSurahQcfVerses(surahNumber, context)
+        qcfVerses = verses
+        isLoadingVerses = false
+
+        val pages = verses.map { it.pageNumber }.distinct()
+        pages.firstOrNull()?.let { firstPage ->
+            if (qcfFontsMap[firstPage] == null) {
+                val firstFont = QcfFontManager.getOrDownloadFont(context, firstPage, isTajweed = isTajweed)
+                if (firstFont != null) {
+                    qcfFontsMap[firstPage] = firstFont
+                }
+            }
+        }
+
+        if (pages.size > 1) {
+            for (p in pages.drop(1)) {
+                if (qcfFontsMap[p] == null) {
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        val font = QcfFontManager.getOrDownloadFont(context, p, isTajweed = isTajweed)
+                        if (font != null) {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                qcfFontsMap[p] = font
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (isLoadingVerses && qcfVerses.isEmpty()) {
+        Box(
+            modifier = modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Memuat ayat Surat $surahName...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    } else {
+        LazyColumn(
+            modifier = modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item(key = "quran_xp_banner_$surahNumber") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Color(0xFF7E57C2).copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Color(0xFF7E57C2).copy(alpha = 0.3f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "XP Ayat Hari Ini: $todayQuranVerseXp / ${XpRepository.QURAN_VERSE_DAILY_CAP_XP} XP",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF7E57C2)
+                        )
+                        Text(
+                            text = "+1 XP/ayat • +5 XP/hal",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Basmalah Header (kecuali Al-Fatihah [1] dan At-Taubah [9])
+            if (surahNumber != 1 && surahNumber != 9) {
+                item(key = "bismillah_header_$surahNumber") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            val isUsingBismillahQcf = bismillahFont != null
+                            val styledBismillah = TajweedHelper.buildBismillahAnnotatedString(
+                                isTajweed = isTajweed,
+                                isDark = isDark,
+                                useQcfGlyphs = isUsingBismillahQcf,
+                                baseColor = if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
+                            )
+                            val activeBismillahFont = bismillahFont ?: MadinahFontFamily
+
+                            Text(
+                                text = styledBismillah,
+                                fontFamily = activeBismillahFont,
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.Normal,
+                                lineHeight = 48.sp,
+                                style = TextStyle(
+                                    textDirection = TextDirection.Rtl,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    lineHeightStyle = LineHeightStyle(
+                                        alignment = LineHeightStyle.Alignment.Center,
+                                        trim = LineHeightStyle.Trim.None
+                                    )
+                                ),
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Dengan nama Allah Yang Maha Pengasih, Maha Penyayang",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
+                                ),
+                                color = if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // SETIAP SATU AYAT = SATU BARIS MANDIRI (1 AYAT = 1 BARIS)
+            items(qcfVerses, key = { "ayat_${it.surahNumber}_${it.verseNumber}" }) { ayat ->
+                val baseTextColor = if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
+                val pageFont = qcfFontsMap[ayat.pageNumber] ?: QcfFontManager.getLoadedFont(ayat.pageNumber, isTajweed)
+                val isUsingQcfFont = pageFont != null
+
+                LaunchedEffect(ayat.pageNumber, isTajweed) {
+                    if (pageFont == null) {
+                        val loaded = QcfFontManager.getOrDownloadFont(context, ayat.pageNumber, isTajweed)
+                        if (loaded != null) {
+                            qcfFontsMap[ayat.pageNumber] = loaded
+                        }
+                    }
+                }
+
+                // Bangun teks Arab ayat menggunakan font resmi QCF V4 Tajweed (code_v2) per kata
+                val ayatAnnotatedString = buildAnnotatedString {
+                    if (ayat.words.isNotEmpty()) {
+                        for ((index, word) in ayat.words.withIndex()) {
+                            if (index > 0) append(" ")
+                            val start = length
+                            val glyph = if (isUsingQcfFont && word.codeV2.isNotBlank()) {
+                                word.codeV2
+                            } else {
+                                word.textUthmani
+                            }
+                            append(glyph)
+                            val end = length
+
+                            val wordColor = if (word.charTypeName == "end") {
+                                if (isDark) Color(0xFFFFCC80) else Color(0xFFBF360C)
+                            } else if (isTajweed) {
+                                val rule = TajweedHelper.getDominantTajweedRule(word.textUthmaniTajweed)
+                                rule?.let { TajweedHelper.getRuleColor(it, isDark) } ?: baseTextColor
+                            } else {
+                                baseTextColor
+                            }
+
+                            addStyle(
+                                SpanStyle(color = wordColor),
+                                start,
+                                end
+                            )
+                        }
+                    } else {
+                        val styled = TajweedHelper.parseTajweed(
+                            rawText = ayat.textTajweed.ifBlank { ayat.textUthmani },
+                            isTajweed = isTajweed,
+                            isDark = isDark,
+                            baseColor = baseTextColor
+                        )
+                        append(styled)
+                    }
+                }
+
+                val activeFont = pageFont ?: MadinahFontFamily
+                val currentAyatObj = QuranAyat(
+                    number = ayat.verseNumber,
+                    arabic = ayat.textUthmani,
+                    translation = ayat.translation,
+                    latin = ayat.latin,
+                    audioUrl = ayat.audioUrl,
+                    surahNumber = surahNumber
+                )
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    ),
+                    elevation = CardDefaults.cardElevation(1.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp)
+                    ) {
+                        // Header Ayat: Nomor Ayat & Info Halaman + Tombol Aksi Cepat
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "${ayat.verseNumber}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(11.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = "Hal. ${ayat.pageNumber}",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Tombol Aksi Cepat (Tafsir, Audio, Salin, Favorit)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        onOpenTafsir(surahNumber, surahName, currentAyatObj)
+                                    },
+                                    shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(28.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(12.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Tafsir", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                Spacer(modifier = Modifier.width(2.dp))
+
+                                if (ayat.audioUrl.isNotBlank()) {
+                                    IconButton(
+                                        onClick = { onPlayAyatAudio(ayat.audioUrl) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPlayingAyatAudio) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                            contentDescription = "Audio",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        onCopyAyat(currentAyatObj, surahName, surahNumber)
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.ContentCopy,
+                                        contentDescription = "Salin",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        onSaveBookmark(ayat.pageNumber, surahName, surahNumber)
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    val isAyatPageBookmarked = quranFavList.any { it.pageNumber == ayat.pageNumber }
+                                    Icon(
+                                        imageVector = if (isAyatPageBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                        contentDescription = "Favorit",
+                                        tint = AccentGold,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Teks Arab Ayat Mandiri (Khat Mushaf Madinah QCF V4 Tajweed)
+                        Text(
+                            text = ayatAnnotatedString,
+                            fontFamily = activeFont,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Normal,
+                            lineHeight = 44.sp,
+                            style = TextStyle(
+                                textDirection = TextDirection.Rtl,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                lineHeightStyle = LineHeightStyle(
+                                    alignment = LineHeightStyle.Alignment.Center,
+                                    trim = LineHeightStyle.Trim.None
+                                )
+                            ),
+                            textAlign = TextAlign.Right,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        if (ayat.latin.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = ayat.latin,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontStyle = FontStyle.Italic,
+                                color = if (isDark) Color(0xFF80CBC4) else Color(0xFF004D40)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Terjemahan Bahasa Indonesia Kemenag RI
+                        Text(
+                            text = ayat.translation,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                color = if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
+                            ),
+                            color = if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        val verseKey = "$surahNumber:${ayat.verseNumber}"
+                        val isAyatReadToday = todayReadVerseKeys.contains(verseKey)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = { onMarkAyatRead(surahNumber, surahName, ayat.verseNumber) },
+                                enabled = !isAyatReadToday,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(30.dp),
+                                border = BorderStroke(1.dp, Color(0xFF7E57C2).copy(alpha = 0.55f))
+                            ) {
+                                Icon(
+                                    imageVector = if (isAyatReadToday) Icons.Default.CheckCircle else Icons.Default.TaskAlt,
+                                    contentDescription = null,
+                                    tint = Color(0xFF7E57C2),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = if (isAyatReadToday) "Ayat Selesai ✓" else "Selesai Ayat (+1 XP)",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF7E57C2)
+                                )
+                            }
+
+                            TextButton(
+                                onClick = { onMarkPageComplete(ayat.pageNumber, surahName) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text(
+                                    text = "Selesai Hal. ${ayat.pageNumber} (+5 XP)",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
