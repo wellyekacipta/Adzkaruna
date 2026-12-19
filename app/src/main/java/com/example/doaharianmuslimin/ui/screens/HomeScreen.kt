@@ -66,8 +66,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import com.example.doaharianmuslimin.data.IslamicDateHelper
 import com.example.doaharianmuslimin.data.KhgtCalendarRepository
 import com.example.doaharianmuslimin.data.PrayerTimesRepository
+import com.example.doaharianmuslimin.data.model.PrayerCheckStatus
 import com.example.doaharianmuslimin.data.model.PrayerSchedule
+import com.example.doaharianmuslimin.data.model.PrayerTimeItem
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -184,11 +187,18 @@ fun HomeScreen(
 
     // Prayer schedule, live countdown & tracker for Home Header
     var homePrayerSchedule by remember { mutableStateOf<PrayerSchedule?>(null) }
+    var homePrimaryPrayers by remember {
+        mutableStateOf(PrayerTimesRepository.getPrimaryFivePrayers(null))
+    }
     var homeCountdownText by remember { mutableStateOf("00:00:00") }
     var homeNextPrayerName by remember { mutableStateOf("Subuh") }
-    var homeNextPrayerTime by remember { mutableStateOf("--:--") }
+    var homeOngoingPrayerName by remember {
+        mutableStateOf(PrayerTimesRepository.getCurrentOngoingPrayerName(null))
+    }
     var prayerCheckinRefreshKey by remember { mutableIntStateOf(0) }
+    var showHomePrayerStatusSheet by remember { mutableStateOf(false) }
 
+    val savedCityId = remember(activeSubScreen) { prefs.getSavedCityId() }
     val savedCityName = remember(activeSubScreen) { prefs.getSavedCityName() }
     val cleanCityDisplay = remember(savedCityName) {
         savedCityName
@@ -201,21 +211,20 @@ fun HomeScreen(
             }
     }
 
-    LaunchedEffect(savedCityName) {
-        val cityId = prefs.getSavedCityId()
-        val cityName = prefs.getSavedCityName()
-        homePrayerSchedule = PrayerTimesRepository.fetchKemenagSchedule(cityId, cityName)
+    LaunchedEffect(savedCityId, savedCityName) {
+        homePrayerSchedule = PrayerTimesRepository.fetchKemenagSchedule(savedCityId, savedCityName)
     }
 
     LaunchedEffect(homePrayerSchedule) {
         while (true) {
-            val (cd, name) = PrayerTimesRepository.getCountdownToNextPrayer(homePrayerSchedule)
+            val now = Calendar.getInstance()
+            val primaryPrayers = PrayerTimesRepository.getPrimaryFivePrayers(homePrayerSchedule, now)
+            val (cd, name) = PrayerTimesRepository.getCountdownToNextPrayer(homePrayerSchedule, now)
+            val ongoing = PrayerTimesRepository.getCurrentOngoingPrayerName(homePrayerSchedule, now)
+            homePrimaryPrayers = primaryPrayers
             homeCountdownText = cd
             homeNextPrayerName = name
-            val item = homePrayerSchedule?.items?.find { it.name == name }
-            if (item != null) {
-                homeNextPrayerTime = item.time
-            }
+            homeOngoingPrayerName = ongoing
             delay(1000)
         }
     }
@@ -230,6 +239,7 @@ fun HomeScreen(
     // Menangani tombol kembali sistem Android di seluruh aplikasi (kembali ke Home, lalu pop-up keluar)
     BackHandler(enabled = true) {
         when {
+            showHomePrayerStatusSheet -> showHomePrayerStatusSheet = false
             showThemeDialog -> showThemeDialog = false
             selectedDoaForDetail != null -> selectedDoaForDetail = null
             isSearchActive -> {
@@ -783,8 +793,8 @@ fun HomeScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(11.dp)
+                                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             // Search bar when active
                             if (isSearchActive) {
@@ -866,187 +876,26 @@ fun HomeScreen(
                                 )
                             }
 
-                            // 2. Hero Card: Jadwal Salat Berikutnya & Absen Sholat
-                            val todayDateKey = remember {
+                            // 2. Hero Card: Jadwal Salat 5 Waktu, Hitungan Mundur & Absen Sholat
+                            val todayDateKey = remember(prayerCheckinRefreshKey) {
                                 SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
                             }
-                            val currentHour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
-                            val prayerToTrack = remember(currentHour) {
-                                when {
-                                    currentHour < 12 -> "Subuh"
-                                    currentHour < 15 -> "Dzuhur"
-                                    currentHour < 18 -> "Ashar"
-                                    currentHour < 20 -> "Maghrib"
-                                    else -> "Isya"
-                                }
-                            }
-                            var isPrayerChecked by remember(prayerCheckinRefreshKey) {
-                                mutableStateOf(prefs.isPrayerCheckedIn(todayDateKey, prayerToTrack))
+                            val prayerToTrack = homeOngoingPrayerName
+                            val prayerStatus = remember(prayerCheckinRefreshKey, historyRefreshKey, todayDateKey, prayerToTrack) {
+                                trackerRepository.getPrayerStatus(todayDateKey, prayerToTrack)
                             }
 
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(22.dp)),
-                                shape = RoundedCornerShape(22.dp),
-                                elevation = CardDefaults.cardElevation(2.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .background(
-                                            Brush.verticalGradient(
-                                                colors = if (isDark) {
-                                                    listOf(DarkSkyA, DarkSkyB, DarkSkyC)
-                                                } else {
-                                                    listOf(
-                                                        MaterialTheme.colorScheme.primary,
-                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
-                                                    )
-                                                }
-                                            )
-                                        )
-                                ) {
-                                    if (isDark) {
-                                        DarkPrayerCardStarfield(modifier = Modifier.matchParentSize())
-                                    }
-
-                                    Column(modifier = Modifier.padding(20.dp)) {
-                                        // Clickable upper part to open PrayerTimesScreen
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable { activeSubScreen = ActiveSubScreen.WAKTU_SHOLAT },
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "SHOLAT BERIKUTNYA",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White.copy(alpha = 0.85f),
-                                                    letterSpacing = 1.sp
-                                                )
-
-                                                Spacer(modifier = Modifier.height(8.dp))
-
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    val prayerIcon = when (homeNextPrayerName.lowercase(Locale.ROOT)) {
-                                                        "subuh" -> Icons.Default.Brightness3
-                                                        "dzuhur" -> Icons.Default.WbSunny
-                                                        "ashar" -> Icons.Default.Brightness5
-                                                        "maghrib" -> Icons.Default.Brightness4
-                                                        "isya" -> Icons.Default.NightlightRound
-                                                        else -> Icons.Default.WbSunny
-                                                    }
-                                                    Icon(
-                                                        imageVector = prayerIcon,
-                                                        contentDescription = null,
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(19.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Text(
-                                                        text = homeNextPrayerName,
-                                                        fontSize = 18.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color.White
-                                                    )
-                                                }
-
-                                                Spacer(modifier = Modifier.height(4.dp))
-
-                                                Text(
-                                                    text = homeCountdownText,
-                                                    fontSize = 28.sp,
-                                                    fontWeight = FontWeight.Black,
-                                                    color = Color.White,
-                                                    letterSpacing = 1.sp
-                                                )
-
-                                                Spacer(modifier = Modifier.height(4.dp))
-
-                                                Text(
-                                                    text = "$homeNextPrayerTime · $cleanCityDisplay",
-                                                    fontSize = 11.5.sp,
-                                                    color = Color.White.copy(alpha = 0.88f)
-                                                )
-                                            }
-
-                                            // Logo Adzkaruna Kufi di samping hitungan mundur sholat (persis seperti foto)
-                                            Image(
-                                                painter = painterResource(id = R.drawable.app_logo_kufi),
-                                                contentDescription = "Logo Adzkaruna",
-                                                modifier = Modifier
-                                                    .size(68.dp)
-                                                    .padding(end = 4.dp)
-                                            )
-                                        }
-
-                                        Spacer(modifier = Modifier.height(18.dp))
-
-                                        // Absen Sholat row inside the card
-                                        Surface(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            color = Color.White.copy(alpha = 0.15f),
-                                            shape = RoundedCornerShape(16.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Icon(
-                                                        imageVector = if (isPrayerChecked) Icons.Default.CheckCircle else Icons.Default.Person,
-                                                        contentDescription = null,
-                                                        tint = if (isPrayerChecked) AccentGold else Color.White,
-                                                        modifier = Modifier.size(22.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(10.dp))
-                                                    Column {
-                                                        Text(
-                                                            text = "Absen $prayerToTrack",
-                                                            fontSize = 13.5.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = Color.White
-                                                        )
-                                                        Text(
-                                                            text = if (isPrayerChecked) "Sudah dicatat ✓" else "Belum dicatat",
-                                                            fontSize = 11.sp,
-                                                            color = if (isPrayerChecked) AccentGold else Color.White.copy(alpha = 0.8f)
-                                                        )
-                                                    }
-                                                }
-
-                                                // Capsule button
-                                                Surface(
-                                                    shape = RoundedCornerShape(20.dp),
-                                                    color = if (isPrayerChecked) AccentGold else Color.White,
-                                                    modifier = Modifier.clickable {
-                                                        val nextState = !isPrayerChecked
-                                                        prefs.setPrayerCheckedIn(todayDateKey, prayerToTrack, nextState)
-                                                        isPrayerChecked = nextState
-                                                        prayerCheckinRefreshKey++
-                                                    }
-                                                ) {
-                                                    Text(
-                                                        text = if (isPrayerChecked) "Tercatat ✓" else "Catat",
-                                                        color = if (isPrayerChecked) Color.White else MaterialTheme.colorScheme.primary,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 12.sp,
-                                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            HomePrayerHeroCard(
+                                isDark = isDark,
+                                cleanCityDisplay = cleanCityDisplay,
+                                nextPrayerName = homeNextPrayerName,
+                                countdownText = homeCountdownText,
+                                primaryPrayers = homePrimaryPrayers,
+                                ongoingPrayerName = prayerToTrack,
+                                prayerStatus = prayerStatus,
+                                onOpenPrayerTimes = { activeSubScreen = ActiveSubScreen.WAKTU_SHOLAT },
+                                onMarkPrayerClick = { showHomePrayerStatusSheet = true }
+                            )
 
                             // Tulisan Layanan Utama dibawah kotak hitungan mundur sholat
                             Column(modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 0.dp)) {
@@ -1193,7 +1042,6 @@ fun HomeScreen(
                                         }
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(14.dp))
                             }
 
                             // Fitur Tracker Dzikir Mingguan: "Pekan ini" (Pagi & Petang) - Tepat di bawah Card Tilawah Terakhir
@@ -1205,8 +1053,6 @@ fun HomeScreen(
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )
-
-                            Spacer(modifier = Modifier.height(14.dp))
 
                             // 4. Baris 2 Kartu Tracker & Statistik (Streak & XP Resmi -> Level & Pencapaian)
                             val todayStreak = xpStats.currentStreak
@@ -1225,16 +1071,17 @@ fun HomeScreen(
                                 Card(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable { activeSubScreen = ActiveSubScreen.XP_ACHIEVEMENTS },
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     colors = CardDefaults.cardColors(containerColor = xpTokens.streakContainer),
                                     border = BorderStroke(1.dp, xpTokens.streakBorder)
                                 ) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -1245,25 +1092,26 @@ fun HomeScreen(
                                                 imageVector = Icons.Default.LocalFireDepartment,
                                                 contentDescription = null,
                                                 tint = xpTokens.streakAccent,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(15.dp)
                                             )
                                             Text(
                                                 text = if (xpStats.isTodayStreakActive) "Aktif ✓" else "Hari ini",
-                                                fontSize = 9.5.sp,
+                                                fontSize = 9.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = xpTokens.streakAccent
                                             )
                                         }
-                                        Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = "$todayStreak",
-                                            fontSize = 17.sp,
+                                            fontSize = 14.5.sp,
                                             fontWeight = FontWeight.Bold,
+                                            lineHeight = 17.sp,
                                             color = xpTokens.streakAccent
                                         )
                                         Text(
                                             text = "hari berurutan",
-                                            fontSize = 10.5.sp,
+                                            fontSize = 9.5.sp,
+                                            lineHeight = 12.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
@@ -1273,16 +1121,17 @@ fun HomeScreen(
                                 Card(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable { activeSubScreen = ActiveSubScreen.XP_ACHIEVEMENTS },
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     colors = CardDefaults.cardColors(containerColor = xpTokens.xpContainer),
                                     border = BorderStroke(1.dp, xpTokens.xpBorder)
                                 ) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -1293,25 +1142,26 @@ fun HomeScreen(
                                                 imageVector = Icons.Default.Bolt,
                                                 contentDescription = null,
                                                 tint = xpTokens.badgeIconTint,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(15.dp)
                                             )
                                             Text(
                                                 text = levelLabel,
-                                                fontSize = 10.sp,
+                                                fontSize = 9.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = xpTokens.xpAccent
                                             )
                                         }
-                                        Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = "+$todayXp XP",
-                                            fontSize = 17.sp,
+                                            fontSize = 14.5.sp,
                                             fontWeight = FontWeight.Bold,
+                                            lineHeight = 17.sp,
                                             color = xpTokens.xpAccent
                                         )
                                         Text(
                                             text = "Total ${xpStats.levelProgress.totalXp} XP ›",
-                                            fontSize = 10.5.sp,
+                                            fontSize = 9.5.sp,
+                                            lineHeight = 12.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
@@ -1326,6 +1176,7 @@ fun HomeScreen(
                                 ) {
                                     HorizontalPager(
                                         state = quotePagerState,
+                                        pageSpacing = 12.dp,
                                         modifier = Modifier.fillMaxWidth()
                                     ) { page ->
                                         val quote = homeQuotes[page]
@@ -1334,10 +1185,10 @@ fun HomeScreen(
                                         Card(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(150.dp)
-                                                .clip(RoundedCornerShape(20.dp))
+                                                .height(118.dp)
+                                                .clip(RoundedCornerShape(16.dp))
                                                 .clickable { activeSubScreen = ActiveSubScreen.SAVED_QUOTES },
-                                            shape = RoundedCornerShape(20.dp),
+                                            shape = RoundedCornerShape(16.dp),
                                             colors = CardDefaults.cardColors(
                                                 containerColor = if (isDark) DarkSurfaceCard else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                                             ),
@@ -1346,7 +1197,7 @@ fun HomeScreen(
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxSize()
-                                                    .padding(14.dp),
+                                                    .padding(horizontal = 13.dp, vertical = 10.dp),
                                                 verticalArrangement = Arrangement.SpaceBetween
                                             ) {
                                                 // Header: KUTIPAN HARI INI + Badge Kategori + Aksi (Bookmark & Bagikan)
@@ -1357,26 +1208,26 @@ fun HomeScreen(
                                                 ) {
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                     ) {
                                                         Text(
                                                             text = "KUTIPAN HARI INI",
-                                                            fontSize = 11.sp,
+                                                            fontSize = 10.sp,
                                                             fontWeight = FontWeight.Bold,
                                                             color = MaterialTheme.colorScheme.primary,
-                                                            letterSpacing = 0.8.sp
+                                                            letterSpacing = 0.6.sp
                                                         )
                                                         Surface(
-                                                            shape = RoundedCornerShape(12.dp),
+                                                            shape = RoundedCornerShape(10.dp),
                                                             color = MaterialTheme.colorScheme.surface,
                                                             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                                                         ) {
                                                             Text(
                                                                 text = quote.category.uppercase(),
-                                                                fontSize = 9.sp,
+                                                                fontSize = 8.5.sp,
                                                                 fontWeight = FontWeight.Bold,
                                                                 color = MaterialTheme.colorScheme.primary,
-                                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
                                                             )
                                                         }
                                                     }
@@ -1396,49 +1247,47 @@ fun HomeScreen(
                                                                     )
                                                                 }
                                                             },
-                                                            modifier = Modifier.size(32.dp)
+                                                            modifier = Modifier.size(26.dp)
                                                         ) {
                                                             Icon(
                                                                 imageVector = if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                                                                 contentDescription = "Simpan",
                                                                 tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                modifier = Modifier.size(19.dp)
+                                                                modifier = Modifier.size(16.dp)
                                                             )
                                                         }
                                                         IconButton(
                                                             onClick = {
                                                                 quoteToExport = quote
                                                             },
-                                                            modifier = Modifier.size(32.dp)
+                                                            modifier = Modifier.size(26.dp)
                                                         ) {
                                                             Icon(
                                                                 imageVector = Icons.Default.Share,
                                                                 contentDescription = "Bagikan",
                                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                modifier = Modifier.size(18.dp)
+                                                                modifier = Modifier.size(15.dp)
                                                             )
                                                         }
                                                     }
                                                 }
 
-                                                Spacer(modifier = Modifier.height(6.dp))
-
                                                 Text(
                                                     text = "“${quote.text}”",
-                                                    fontSize = 13.5.sp,
+                                                    fontSize = 12.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = MaterialTheme.colorScheme.onSurface,
-                                                    lineHeight = 18.sp,
-                                                    maxLines = 3,
+                                                    lineHeight = 16.sp,
+                                                    maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
 
-                                                Spacer(modifier = Modifier.height(4.dp))
-
                                                 Text(
                                                     text = quote.source,
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 14.sp,
+                                                    fontSize = 10.sp,
+                                                    lineHeight = 13.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
@@ -1735,6 +1584,21 @@ fun HomeScreen(
                 onDismiss = { quoteToExport = null }
             )
         }
+
+        // Bottom Sheet Pemilih Status Absen Sholat dari Home
+        if (showHomePrayerStatusSheet) {
+            val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
+            PrayerStatusPickerBottomSheet(
+                prayerName = homeOngoingPrayerName,
+                isDark = isDark,
+                onDismiss = { showHomePrayerStatusSheet = false },
+                onSelectStatus = { selectedStatus ->
+                    trackerRepository.setPrayerStatus(todayKey, homeOngoingPrayerName, selectedStatus)
+                    prayerCheckinRefreshKey++
+                    showHomePrayerStatusSheet = false
+                }
+            )
+        }
 }
 
 private val HomeItemShape = RoundedCornerShape(14.dp)
@@ -1818,6 +1682,256 @@ fun HomeDoaListItem(
                     tint = if (isFavorite) AccentGold else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier.size(20.dp)
                 )
+            }
+        }
+    }
+}
+
+private fun prayerIconForName(prayerName: String): ImageVector {
+    return when (prayerName.lowercase(Locale.ROOT)) {
+        "subuh" -> Icons.Default.WbTwilight
+        "dzuhur" -> Icons.Default.WbSunny
+        "ashar" -> Icons.Default.Brightness5
+        "maghrib" -> Icons.Default.Brightness4
+        "isya" -> Icons.Default.NightlightRound
+        else -> Icons.Default.WbSunny
+    }
+}
+
+@Composable
+private fun HomePrayerHeroCard(
+    isDark: Boolean,
+    cleanCityDisplay: String,
+    nextPrayerName: String,
+    countdownText: String,
+    primaryPrayers: List<PrayerTimeItem>,
+    ongoingPrayerName: String,
+    prayerStatus: PrayerCheckStatus,
+    onOpenPrayerTimes: () -> Unit,
+    onMarkPrayerClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp)),
+        shape = RoundedCornerShape(22.dp),
+        elevation = CardDefaults.cardElevation(2.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .background(
+                    Brush.verticalGradient(
+                        colors = if (isDark) {
+                            listOf(DarkSkyA, DarkSkyB, DarkSkyC)
+                        } else {
+                            listOf(
+                                MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
+                            )
+                        }
+                    )
+                )
+        ) {
+            if (isDark) {
+                DarkPrayerCardStarfield(modifier = Modifier.matchParentSize())
+            }
+
+            Column(modifier = Modifier.padding(20.dp)) {
+                val nextPrayerTime = primaryPrayers.find { it.isNext }?.time ?: "--:--"
+
+                // Clickable upper part to open PrayerTimesScreen (ukuran & gaya asli Adzkaruna sebelum update)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenPrayerTimes),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "SHOLAT BERIKUTNYA",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White.copy(alpha = 0.85f),
+                            letterSpacing = 1.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = prayerIconForName(nextPrayerName),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = nextPrayerName,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Text(
+                            text = countdownText,
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White,
+                            letterSpacing = 1.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Text(
+                            text = "$nextPrayerTime · $cleanCityDisplay",
+                            fontSize = 11.5.sp,
+                            color = Color.White.copy(alpha = 0.88f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Logo Adzkaruna Kufi di samping hitungan mundur sholat
+                    Image(
+                        painter = painterResource(id = R.drawable.app_logo_kufi),
+                        contentDescription = "Logo Adzkaruna",
+                        modifier = Modifier
+                            .size(68.dp)
+                            .padding(end = 4.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Baris 5 Waktu Sholat Wajib (Subuh, Dzuhur, Ashar, Maghrib, Isya) sinkron jadwal aktif
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = if (isDark) 0.10f else 0.14f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenPrayerTimes)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 5.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        primaryPrayers.forEach { item ->
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (item.isNext) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+                                border = if (item.isNext) BorderStroke(1.2.dp, Color.White.copy(alpha = 0.9f)) else null
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 5.dp, horizontal = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = prayerIconForName(item.name),
+                                        contentDescription = item.name,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = item.time,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = item.name,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = if (item.isNext) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = Color.White.copy(alpha = if (item.isNext) 1f else 0.88f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = Color.White.copy(alpha = 0.2f), thickness = 0.8.dp)
+                Spacer(modifier = Modifier.height(12.dp))
+
+                val isMarked = prayerStatus != PrayerCheckStatus.BELUM
+                val statusTint = when (prayerStatus) {
+                    PrayerCheckStatus.BELUM -> Color.White.copy(alpha = 0.82f)
+                    PrayerCheckStatus.TERLEWAT -> Color.White.copy(alpha = 0.85f)
+                    else -> AccentGold
+                }
+                val statusIcon = when (prayerStatus) {
+                    PrayerCheckStatus.BELUM -> prayerIconForName(ongoingPrayerName)
+                    PrayerCheckStatus.TEPAT_WAKTU -> Icons.Default.CheckCircle
+                    PrayerCheckStatus.BERJAMAAH -> Icons.Default.Groups
+                    PrayerCheckStatus.TERLAMBAT -> Icons.Default.Schedule
+                    PrayerCheckStatus.TERLEWAT -> Icons.Default.Close
+                }
+
+                // Absen Sholat tanpa kotak shadow (sinkron sholat berlangsung + pilihan status)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = statusIcon,
+                            contentDescription = null,
+                            tint = if (isMarked && prayerStatus != PrayerCheckStatus.TERLEWAT) AccentGold else Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Absen $ongoingPrayerName",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = if (isMarked) prayerStatus.label else "Sedang berlangsung",
+                                fontSize = 11.sp,
+                                fontWeight = if (isMarked) FontWeight.SemiBold else FontWeight.Normal,
+                                color = statusTint
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = when (prayerStatus) {
+                            PrayerCheckStatus.BELUM -> Color.White
+                            PrayerCheckStatus.TERLEWAT -> Color.White.copy(alpha = 0.24f)
+                            else -> AccentGold
+                        },
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable(onClick = onMarkPrayerClick)
+                    ) {
+                        Text(
+                            text = if (isMarked) "Ubah" else "Tandai",
+                            color = if (prayerStatus == PrayerCheckStatus.BELUM) MaterialTheme.colorScheme.primary else Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 7.dp)
+                        )
+                    }
+                }
             }
         }
     }

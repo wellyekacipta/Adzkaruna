@@ -216,31 +216,36 @@ object PrayerTimesRepository {
         }
     }
 
-    /**
-     * Dynamically determines which prayer is NEXT based on the current live time of day.
-     * Fixes the previous bug where isNext was hardcoded to Maghrib!
-     */
-    fun calculateNextPrayerStatus(items: List<PrayerTimeItem>): List<PrayerTimeItem> {
-        val now = Calendar.getInstance()
-        val currentMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+    val PRIMARY_PRAYER_NAMES = listOf("Subuh", "Dzuhur", "Ashar", "Maghrib", "Isya")
 
-        // Only major prayers count for primary next prayer notification
-        val majorPrayers = listOf("Subuh", "Dzuhur", "Ashar", "Maghrib", "Isya")
+    private fun parseTimeMinutes(time: String): Int? {
+        val parts = time.split(":")
+        if (parts.size < 2) return null
+        val hour = parts[0].trim().toIntOrNull() ?: return null
+        val minute = parts[1].trim().toIntOrNull() ?: return null
+        return hour * 60 + minute
+    }
+
+    /**
+     * Dynamically determines which prayer is NEXT based on the given live time of day.
+     */
+    fun calculateNextPrayerStatus(
+        items: List<PrayerTimeItem>,
+        now: Calendar = Calendar.getInstance()
+    ): List<PrayerTimeItem> {
+        val currentMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
 
         var nextPrayerName: String? = null
         for (item in items) {
-            if (!majorPrayers.contains(item.name)) continue
-            val parts = item.time.split(":")
-            if (parts.size >= 2) {
-                val pMinutes = parts[0].trim().toIntOrNull()?.times(60)?.plus(parts[1].trim().toIntOrNull() ?: 0) ?: 0
-                if (pMinutes > currentMinutes) {
-                    nextPrayerName = item.name
-                    break
-                }
+            if (!PRIMARY_PRAYER_NAMES.contains(item.name)) continue
+            val pMinutes = parseTimeMinutes(item.time) ?: continue
+            if (pMinutes > currentMinutes) {
+                nextPrayerName = item.name
+                break
             }
         }
 
-        // If all prayers of today have passed (e.g. after Isya 19:30 or late at night), next prayer is tomorrow's Subuh!
+        // If all prayers of today have passed (e.g. after Isya or late at night), next prayer is tomorrow's Subuh!
         if (nextPrayerName == null) {
             nextPrayerName = "Subuh"
         }
@@ -251,28 +256,65 @@ object PrayerTimesRepository {
     }
 
     /**
-     * Calculates remaining seconds and formatted string to the next prayer
+     * Returns the 5 obligatory prayers (Subuh, Dzuhur, Ashar, Maghrib, Isya) synced with the
+     * active schedule and marks the upcoming prayer with isNext = true.
      */
-    fun getCountdownToNextPrayer(schedule: PrayerSchedule?): Pair<String, String> {
-        if (schedule == null) return Pair("00:00:00", "Subuh")
+    fun getPrimaryFivePrayers(
+        schedule: PrayerSchedule?,
+        now: Calendar = Calendar.getInstance()
+    ): List<PrayerTimeItem> {
+        val fallbackItems = getTodaySchedule().items
+        val sourceItems = schedule?.items?.takeIf { it.isNotEmpty() } ?: fallbackItems
+        val ordered = PRIMARY_PRAYER_NAMES.map { targetName ->
+            sourceItems.find { it.name.equals(targetName, ignoreCase = true) }
+                ?: fallbackItems.first { it.name == targetName }
+        }
+        return calculateNextPrayerStatus(ordered, now)
+    }
 
-        val nextItem = schedule.items.find { it.isNext } ?: schedule.items.find { it.name == "Subuh" }
-        val prayerName = nextItem?.name ?: "Subuh"
-        val timeStr = nextItem?.time ?: "04:15"
+    /**
+     * Returns the prayer currently underway ("Sedang berlangsung") based on live schedule times.
+     */
+    fun getCurrentOngoingPrayerName(
+        schedule: PrayerSchedule?,
+        now: Calendar = Calendar.getInstance()
+    ): String {
+        val prayers = getPrimaryFivePrayers(schedule, now)
+        val currentMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        var ongoing = "Isya"
+        for (item in prayers) {
+            val pMinutes = parseTimeMinutes(item.time) ?: continue
+            if (pMinutes <= currentMinutes) {
+                ongoing = item.name
+            }
+        }
+        return ongoing
+    }
 
-        val now = Calendar.getInstance()
+    /**
+     * Calculates remaining seconds and formatted string to the next prayer.
+     */
+    fun getCountdownToNextPrayer(
+        schedule: PrayerSchedule?,
+        now: Calendar = Calendar.getInstance()
+    ): Pair<String, String> {
+        val fivePrayers = getPrimaryFivePrayers(schedule, now)
+        val nextItem = fivePrayers.find { it.isNext } ?: fivePrayers.first()
+        val prayerName = nextItem.name
+        val timeStr = nextItem.time
+
         val parts = timeStr.split(":")
         val targetHour = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: 4
         val targetMin = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 15
 
-        val targetCal = Calendar.getInstance().apply {
+        val targetCal = (now.clone() as Calendar).apply {
             set(Calendar.HOUR_OF_DAY, targetHour)
             set(Calendar.MINUTE, targetMin)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
 
-        // If target is in the past, it means next prayer is tomorrow
+        // If target is in the past (after Isya waiting for tomorrow's Subuh), advance by 1 day
         if (targetCal.before(now)) {
             targetCal.add(Calendar.DAY_OF_YEAR, 1)
         }

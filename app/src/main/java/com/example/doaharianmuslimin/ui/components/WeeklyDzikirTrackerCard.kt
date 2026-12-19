@@ -115,7 +115,7 @@ fun WeeklyDzikirTrackerCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         // 2. Card Container Baris Hari
         Surface(
@@ -192,7 +192,7 @@ fun WeeklyDzikirTrackerCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         // 3. Legend (Pagi & Petang)
         Row(
@@ -209,7 +209,7 @@ fun WeeklyDzikirTrackerCard(
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = "Pagi",
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -226,20 +226,10 @@ fun WeeklyDzikirTrackerCard(
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = "Petang",
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // 4. Keterangan Motivasi
-        Text(
-            text = "Selesaikan dzikir pagi dan petang dalam sehari untuk memulai rentetan.",
-            fontSize = 12.sp,
-            lineHeight = 16.5.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }

@@ -49,6 +49,7 @@ import com.example.doaharianmuslimin.data.model.PrayerCheckStatus
 import com.example.doaharianmuslimin.data.model.PrayerSchedule
 import com.example.doaharianmuslimin.data.model.PrayerTimeItem
 import com.example.doaharianmuslimin.service.AdhanReminderHelper
+import com.example.doaharianmuslimin.ui.components.PrayerStatusPickerBottomSheet
 import com.example.doaharianmuslimin.ui.theme.AccentGold
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -685,111 +686,16 @@ fun PrayerTimesScreen(
     // ==================== 7. MODAL BOTTOM SHEET: TANDAI STATUS SALAT ====================
     if (markingPrayerName != null) {
         val prayerName = markingPrayerName!!
-        ModalBottomSheet(
-            onDismissRequest = { markingPrayerName = null },
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Tandai $prayerName",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp)
-                )
-
-                // 1. Tepat Waktu (Hijau)
-                val greenBg = if (isDark) Color(0xFF1B5E20).copy(alpha = 0.35f) else Color(0xFFE8F5E9)
-                val greenContent = if (isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
-                PrayerStatusOptionPill(
-                    icon = Icons.Default.Check,
-                    label = "Tepat waktu",
-                    containerColor = greenBg,
-                    contentColor = greenContent,
-                    onClick = {
-                        trackerRepo.setPrayerStatus(targetDateKey, prayerName, PrayerCheckStatus.TEPAT_WAKTU)
-                        refreshKey++
-                        markingPrayerName = null
-                    }
-                )
-
-                // 2. Berjamaah (Ungu)
-                val purpleBg = if (isDark) Color(0xFF311B92).copy(alpha = 0.35f) else Color(0xFFEDE7F6)
-                val purpleContent = if (isDark) Color(0xFFB39DDB) else Color(0xFF5E35B1)
-                PrayerStatusOptionPill(
-                    icon = Icons.Default.Groups,
-                    label = "Berjamaah",
-                    containerColor = purpleBg,
-                    contentColor = purpleContent,
-                    onClick = {
-                        trackerRepo.setPrayerStatus(targetDateKey, prayerName, PrayerCheckStatus.BERJAMAAH)
-                        refreshKey++
-                        markingPrayerName = null
-                    }
-                )
-
-                // 3. Terlambat (Kuning / Oranye)
-                val orangeBg = if (isDark) Color(0xFFE65100).copy(alpha = 0.3f) else Color(0xFFFFF3E0)
-                val orangeContent = if (isDark) Color(0xFFFFB74D) else Color(0xFFE65100)
-                PrayerStatusOptionPill(
-                    icon = Icons.Default.Schedule,
-                    label = "Terlambat",
-                    containerColor = orangeBg,
-                    contentColor = orangeContent,
-                    onClick = {
-                        trackerRepo.setPrayerStatus(targetDateKey, prayerName, PrayerCheckStatus.TERLAMBAT)
-                        refreshKey++
-                        markingPrayerName = null
-                    }
-                )
-
-                // 4. Terlewat (Netral / Abu-abu)
-                val neutralBg = if (isDark) Color(0xFF424242).copy(alpha = 0.35f) else Color(0xFFEFEBE9)
-                val neutralContent = if (isDark) Color(0xFFBDBDBD) else Color(0xFF616161)
-                PrayerStatusOptionPill(
-                    icon = Icons.Default.Remove,
-                    label = "Terlewat",
-                    containerColor = neutralBg,
-                    contentColor = neutralContent,
-                    onClick = {
-                        trackerRepo.setPrayerStatus(targetDateKey, prayerName, PrayerCheckStatus.TERLEWAT)
-                        refreshKey++
-                        markingPrayerName = null
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                // 5. Hapus Tanda
-                TextButton(
-                    onClick = {
-                        trackerRepo.setPrayerStatus(targetDateKey, prayerName, PrayerCheckStatus.BELUM)
-                        refreshKey++
-                        markingPrayerName = null
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Hapus tanda",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+        PrayerStatusPickerBottomSheet(
+            prayerName = prayerName,
+            isDark = isDark,
+            onDismiss = { markingPrayerName = null },
+            onSelectStatus = { selectedStatus ->
+                trackerRepo.setPrayerStatus(targetDateKey, prayerName, selectedStatus)
+                refreshKey++
+                markingPrayerName = null
             }
-        }
+        )
     }
 
     // ==================== 8. DIALOG SUARA ADZAN ====================
@@ -1120,46 +1026,6 @@ private fun PrayerRowCard(
                     }
                 }
             }
-        }
-    }
-}
-
-// ==================== PILIHAN OPSI STATUS (SESUAI GAMBAR 1) ====================
-@Composable
-private fun PrayerStatusOptionPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    containerColor: Color,
-    contentColor: Color,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = containerColor,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-            Text(
-                text = label,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = contentColor
-            )
         }
     }
 }
