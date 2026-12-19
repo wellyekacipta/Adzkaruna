@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,12 +48,14 @@ import com.example.doaharianmuslimin.data.DoaRepository
 import com.example.doaharianmuslimin.data.PreferencesManager
 import com.example.doaharianmuslimin.data.QuoteRepository
 import com.example.doaharianmuslimin.data.TrackerRepository
+import com.example.doaharianmuslimin.data.model.XpAwardResult
 import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.data.model.QuoteItem
 import com.example.doaharianmuslimin.data.model.ArabicFontStyle
 import com.example.doaharianmuslimin.data.model.Doa
 import com.example.doaharianmuslimin.ui.components.*
 import com.example.doaharianmuslimin.ui.theme.AccentGold
+import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
 import com.example.doaharianmuslimin.ui.theme.PrimaryToscaDark
 import com.example.doaharianmuslimin.ui.theme.DarkSkyA
 import com.example.doaharianmuslimin.ui.theme.DarkSkyB
@@ -113,18 +116,40 @@ fun HomeScreen(
     val xpRepo = remember { XpRepository.getInstance(context) }
     val xpStateVersion by xpRepo.stateVersion.collectAsState()
     val xpStats = remember(xpStateVersion) { xpRepo.getAccountStats() }
+    val xpTokens = rememberXpThemeTokens()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
-    var currentNavTab by remember { mutableStateOf(BottomNavTab.HOME) }
-    var activeSubScreen by remember { mutableStateOf(ActiveSubScreen.NONE) }
+    var pendingXpBanner by remember { mutableStateOf<XpAwardResult?>(null) }
+    var pendingXpCelebration by remember { mutableStateOf<XpAwardResult?>(null) }
+
+    LaunchedEffect(xpRepo) {
+        xpRepo.awardEvents.collect { res ->
+            if (res.leveledUp || res.newlyUnlockedBadges.isNotEmpty()) {
+                pendingXpBanner = null
+                pendingXpCelebration = res
+            } else if (res.awarded) {
+                pendingXpBanner = res
+            }
+        }
+    }
+
+    LaunchedEffect(pendingXpBanner) {
+        if (pendingXpBanner != null) {
+            delay(2800)
+            pendingXpBanner = null
+        }
+    }
+
+    var currentNavTab by rememberSaveable { mutableStateOf(BottomNavTab.HOME) }
+    var activeSubScreen by rememberSaveable { mutableStateOf(ActiveSubScreen.NONE) }
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var filterOnlyFavorites by remember { mutableStateOf(false) }
 
     var favoriteIds by remember { mutableStateOf(prefs.getFavoriteIds()) }
-    var currentArabicFontStyle by remember { mutableStateOf(prefs.getArabicFontStyle()) }
+    val currentArabicFontStyle by remember(context) { PreferencesManager.observeArabicFontStyle(context) }.collectAsState()
     var arabicFontSize by remember { mutableFloatStateOf(prefs.getArabicFontSize()) }
     var showLatin by remember { mutableStateOf(prefs.isShowLatin()) }
     var historyRefreshKey by remember { mutableIntStateOf(0) }
@@ -187,7 +212,7 @@ fun HomeScreen(
             }
     }
 
-    LaunchedEffect(activeSubScreen) {
+    LaunchedEffect(savedCityName) {
         val cityId = prefs.getSavedCityId()
         val cityName = prefs.getSavedCityName()
         homePrayerSchedule = PrayerTimesRepository.fetchKemenagSchedule(cityId, cityName)
@@ -427,100 +452,91 @@ fun HomeScreen(
             }
         }
 
-        // Handle Active Sub-Screens
-        when (activeSubScreen) {
-            ActiveSubScreen.PROMISES -> {
-                PromisesScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
-                return
-            }
-            ActiveSubScreen.WAKTU_SHOLAT -> {
-                PrayerTimesScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
-                return
-            }
-            ActiveSubScreen.QIBLAT -> {
-                QiblaScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
-                return
-            }
-            ActiveSubScreen.TOPIK_DOA -> {
-                TopicDoaScreen(
-                    onBack = {
-                        selectedDoaForDetail = null
-                        activeSubScreen = ActiveSubScreen.NONE
-                    },
-                    onSelectDoa = { doa ->
-                        prefs.addDoaReadingHistory(doa.id, doa.title)
-                        historyRefreshKey++
-                    },
-                    favoriteIds = favoriteIds,
-                    onToggleFavorite = { toggleFavorite(it) },
-                    onCopyDoa = { copyDoaToClipboard(it) },
-                    onShareDoa = { shareDoa(it) }
-                )
-                return
-            }
-            ActiveSubScreen.DZIKIR -> {
-                TasbihScreen(
-                    onBack = { activeSubScreen = ActiveSubScreen.NONE },
-                    bottomBar = homeBottomBar
-                )
-                return
-            }
-        ActiveSubScreen.FAVORIT -> {
-            FavoritesScreen(
-                onBack = { activeSubScreen = ActiveSubScreen.NONE },
-                onSelectDoa = { selectedDoaForDetail = it },
-                onNavigateToQuranPage = { page ->
-                    activeSubScreen = ActiveSubScreen.NONE
-                    quranTargetPage = page
-                    currentNavTab = BottomNavTab.QURAN
-                },
-                favoriteIds = favoriteIds,
-                onToggleFavorite = { toggleFavorite(it) }
-            )
-            return
-        }
-        ActiveSubScreen.BELAJAR_ISLAM -> {
-            ExploreScreen(
-                onBack = { activeSubScreen = ActiveSubScreen.NONE },
-                onNavigateToPromises = { activeSubScreen = ActiveSubScreen.PROMISES },
-                onNavigateToPrayerTimes = { activeSubScreen = ActiveSubScreen.WAKTU_SHOLAT },
-                onNavigateToQibla = { activeSubScreen = ActiveSubScreen.QIBLAT }
-            )
-            return
-        }
-        ActiveSubScreen.DOA_HARIAN -> {
-            DoaHarianScreen(
-                onBack = { activeSubScreen = ActiveSubScreen.NONE },
-                favoriteIds = favoriteIds,
-                onToggleFavorite = { toggleFavorite(it) },
-                onSelectDoa = { doa ->
-                    prefs.addDoaReadingHistory(doa.id, doa.title)
-                    historyRefreshKey++
-                    selectedDoaForDetail = doa
+        // Handle Active Sub-Screens inside root Box so global Theme Dialog & XP Popups work everywhere
+        Box(modifier = Modifier.fillMaxSize()) {
+            when (activeSubScreen) {
+                ActiveSubScreen.PROMISES -> {
+                    PromisesScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
                 }
-            )
-            return
-        }
-        ActiveSubScreen.KALENDER -> {
-            IslamicCalendarScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
-            return
-        }
-        ActiveSubScreen.HADITS -> {
-            HaditsScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
-            return
-        }
-        ActiveSubScreen.SAVED_QUOTES -> {
-            SavedQuotesScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
-            return
-        }
-        ActiveSubScreen.XP_ACHIEVEMENTS -> {
-            XpAchievementScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
-            return
-        }
-        ActiveSubScreen.NONE -> { /* Continue with Main Flow */ }
-    }
-
-    Scaffold(
+                ActiveSubScreen.WAKTU_SHOLAT -> {
+                    PrayerTimesScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
+                }
+                ActiveSubScreen.QIBLAT -> {
+                    QiblaScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
+                }
+                ActiveSubScreen.TOPIK_DOA -> {
+                    TopicDoaScreen(
+                        onBack = {
+                            selectedDoaForDetail = null
+                            activeSubScreen = ActiveSubScreen.NONE
+                        },
+                        onSelectDoa = { doa ->
+                            prefs.addDoaReadingHistory(doa.id, doa.title)
+                            historyRefreshKey++
+                        },
+                        favoriteIds = favoriteIds,
+                        onToggleFavorite = { toggleFavorite(it) },
+                        onCopyDoa = { copyDoaToClipboard(it) },
+                        onShareDoa = { shareDoa(it) }
+                    )
+                }
+                ActiveSubScreen.DZIKIR -> {
+                    TasbihScreen(
+                        onBack = { activeSubScreen = ActiveSubScreen.NONE },
+                        bottomBar = homeBottomBar
+                    )
+                }
+                ActiveSubScreen.FAVORIT -> {
+                    FavoritesScreen(
+                        onBack = { activeSubScreen = ActiveSubScreen.NONE },
+                        onSelectDoa = { selectedDoaForDetail = it },
+                        onNavigateToQuranPage = { page ->
+                            activeSubScreen = ActiveSubScreen.NONE
+                            quranTargetPage = page
+                            currentNavTab = BottomNavTab.QURAN
+                        },
+                        favoriteIds = favoriteIds,
+                        onToggleFavorite = { toggleFavorite(it) }
+                    )
+                }
+                ActiveSubScreen.BELAJAR_ISLAM -> {
+                    ExploreScreen(
+                        onBack = { activeSubScreen = ActiveSubScreen.NONE },
+                        onNavigateToPromises = { activeSubScreen = ActiveSubScreen.PROMISES },
+                        onNavigateToPrayerTimes = { activeSubScreen = ActiveSubScreen.WAKTU_SHOLAT },
+                        onNavigateToQibla = { activeSubScreen = ActiveSubScreen.QIBLAT }
+                    )
+                }
+                ActiveSubScreen.DOA_HARIAN -> {
+                    DoaHarianScreen(
+                        onBack = { activeSubScreen = ActiveSubScreen.NONE },
+                        favoriteIds = favoriteIds,
+                        onToggleFavorite = { toggleFavorite(it) },
+                        onSelectDoa = { doa ->
+                            prefs.addDoaReadingHistory(doa.id, doa.title)
+                            historyRefreshKey++
+                            selectedDoaForDetail = doa
+                        }
+                    )
+                }
+                ActiveSubScreen.KALENDER -> {
+                    IslamicCalendarScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
+                }
+                ActiveSubScreen.HADITS -> {
+                    HaditsScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
+                }
+                ActiveSubScreen.SAVED_QUOTES -> {
+                    SavedQuotesScreen(onBack = { activeSubScreen = ActiveSubScreen.NONE })
+                }
+                ActiveSubScreen.XP_ACHIEVEMENTS -> {
+                    XpAchievementScreen(
+                        onBack = { activeSubScreen = ActiveSubScreen.NONE },
+                        currentThemeMode = currentThemeMode,
+                        onOpenThemeDialog = { showThemeDialog = true }
+                    )
+                }
+                ActiveSubScreen.NONE -> {
+                    Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -661,7 +677,7 @@ fun HomeScreen(
                         totalFavorites = favoriteIds.size,
                         currentArabicFontStyle = currentArabicFontStyle,
                         onArabicFontStyleChange = { newStyle ->
-                            currentArabicFontStyle = newStyle
+                            prefs.setArabicFontStyle(newStyle)
                         },
                         onSelectDoa = { doaId ->
                             DoaRepository.doaList.find { it.id == doaId }?.let {
@@ -1216,19 +1232,15 @@ fun HomeScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                // Kartu 1: Hari Berurutan (Ungu) -> Tap membuka Level & Pencapaian
-                                val purpleBg = if (isDark) Color(0xFF311B92).copy(alpha = 0.4f) else Color(0xFFF3E5F5)
-                                val purpleBorder = if (isDark) Color(0xFF7E57C2).copy(alpha = 0.5f) else Color(0xFFCE93D8)
-                                val purpleContent = if (isDark) Color(0xFFBA68C8) else Color(0xFF8E24AA)
-
+                                // Kartu 1: Hari Berurutan (Oranye Hangat) -> Tap membuka Level & Pencapaian
                                 Card(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable { activeSubScreen = ActiveSubScreen.XP_ACHIEVEMENTS },
                                     shape = RoundedCornerShape(14.dp),
-                                    colors = CardDefaults.cardColors(containerColor = purpleBg),
-                                    border = BorderStroke(1.dp, purpleBorder)
+                                    colors = CardDefaults.cardColors(containerColor = xpTokens.streakContainer),
+                                    border = BorderStroke(1.dp, xpTokens.streakBorder)
                                 ) {
                                     Column(
                                         modifier = Modifier
@@ -1243,14 +1255,14 @@ fun HomeScreen(
                                             Icon(
                                                 imageVector = Icons.Default.LocalFireDepartment,
                                                 contentDescription = null,
-                                                tint = purpleContent,
+                                                tint = xpTokens.streakAccent,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Text(
                                                 text = if (xpStats.isTodayStreakActive) "Aktif ✓" else "Hari ini",
                                                 fontSize = 9.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = purpleContent
+                                                color = xpTokens.streakAccent
                                             )
                                         }
                                         Spacer(modifier = Modifier.height(2.dp))
@@ -1258,7 +1270,7 @@ fun HomeScreen(
                                             text = "$todayStreak",
                                             fontSize = 17.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = purpleContent
+                                            color = xpTokens.streakAccent
                                         )
                                         Text(
                                             text = "hari berurutan",
@@ -1269,18 +1281,14 @@ fun HomeScreen(
                                 }
 
                                 // Kartu 2: XP & Level (Ungu-Emas) -> Tap membuka Level & Pencapaian
-                                val xpCardBg = if (isDark) Color(0xFF21183D) else Color(0xFFEDE7F6)
-                                val xpCardBorder = if (isDark) Color(0xFF9F6EFF).copy(alpha = 0.55f) else Color(0xFFB39DDB)
-                                val xpCardContent = if (isDark) Color(0xFFD0B7FF) else Color(0xFF5E35B1)
-
                                 Card(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable { activeSubScreen = ActiveSubScreen.XP_ACHIEVEMENTS },
                                     shape = RoundedCornerShape(14.dp),
-                                    colors = CardDefaults.cardColors(containerColor = xpCardBg),
-                                    border = BorderStroke(1.dp, xpCardBorder)
+                                    colors = CardDefaults.cardColors(containerColor = xpTokens.xpContainer),
+                                    border = BorderStroke(1.dp, xpTokens.xpBorder)
                                 ) {
                                     Column(
                                         modifier = Modifier
@@ -1295,14 +1303,14 @@ fun HomeScreen(
                                             Icon(
                                                 imageVector = Icons.Default.Bolt,
                                                 contentDescription = null,
-                                                tint = AccentGold,
+                                                tint = xpTokens.badgeIconTint,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Text(
                                                 text = levelLabel,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = xpCardContent
+                                                color = xpTokens.xpAccent
                                             )
                                         }
                                         Spacer(modifier = Modifier.height(2.dp))
@@ -1310,7 +1318,7 @@ fun HomeScreen(
                                             text = "+$todayXp XP",
                                             fontSize = 17.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = xpCardContent
+                                            color = xpTokens.xpAccent
                                         )
                                         Text(
                                             text = "Total ${xpStats.levelProgress.totalXp} XP ›",
@@ -1492,8 +1500,32 @@ fun HomeScreen(
                 }
             }
         }
+                    } // End Scaffold
+                } // End ActiveSubScreen.NONE
+            } // End when (activeSubScreen)
 
-        // Theme Selection Dialog
+            // Floating Popup: XP Berhasil Diperoleh (mengikuti tema global)
+            XpEarnedToastBanner(
+                awardResult = pendingXpBanner,
+                onDismiss = { pendingXpBanner = null },
+                onOpenXpScreen = { activeSubScreen = ActiveSubScreen.XP_ACHIEVEMENTS },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 8.dp)
+            )
+        } // End Root Box
+
+        // Popup Modal: Level Up & Badge Unlocked (mengikuti tema global)
+        pendingXpCelebration?.let { celebration ->
+            XpCelebrationDialog(
+                awardResult = celebration,
+                onDismiss = { pendingXpCelebration = null },
+                onOpenXpScreen = { activeSubScreen = ActiveSubScreen.XP_ACHIEVEMENTS }
+            )
+        }
+
+        // Theme Selection Dialog (tersedia di semua halaman termasuk XP)
         if (showThemeDialog) {
             AlertDialog(
                 onDismissRequest = { showThemeDialog = false },
@@ -1725,7 +1757,6 @@ fun HomeScreen(
                 onDismiss = { quoteToExport = null }
             )
         }
-    }
 }
 
 private val HomeItemShape = RoundedCornerShape(14.dp)
@@ -1796,6 +1827,18 @@ fun HomeDoaListItem(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = onFavoriteToggle,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                    contentDescription = if (isFavorite) "Hapus Favorit" else "Simpan Favorit",
+                    tint = if (isFavorite) AccentGold else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }

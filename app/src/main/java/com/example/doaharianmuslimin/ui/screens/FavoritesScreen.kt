@@ -57,7 +57,8 @@ fun FavoritesScreen(
 
     var quranFavoritesRefreshKey by remember { mutableIntStateOf(0) }
     val quranFavorites = remember(quranFavoritesRefreshKey) { prefs.getQuranFavorites() }
-    val arabicFontFamily = remember { prefs.getArabicFontStyle().fontFamily }
+    val arabicFontStyle by remember(context) { PreferencesManager.observeArabicFontStyle(context) }.collectAsState()
+    val arabicFontFamily = arabicFontStyle.fontFamily
     val doaFavorites = remember(favoriteIds) {
         DoaRepository.doaList.filter { favoriteIds.contains(it.id) }
     }
@@ -412,8 +413,8 @@ fun FavoritesScreen(
                                         text = doa.arabic,
                                         fontFamily = arabicFontFamily,
                                         fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.End,
+                                        fontWeight = FontWeight.Normal,
+                                        textAlign = TextAlign.Right,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         color = MaterialTheme.colorScheme.onSurface,

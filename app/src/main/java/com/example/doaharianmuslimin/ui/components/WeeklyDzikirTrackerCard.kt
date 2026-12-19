@@ -3,8 +3,6 @@ package com.example.doaharianmuslimin.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,9 +42,9 @@ fun WeeklyDzikirTrackerCard(
     onDataChanged: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var refreshTrigger by remember { mutableStateOf(0) }
+    val dzikirRevision by TrackerRepository.dzikirRevision.collectAsState()
 
-    val weeklyData = remember(refreshTrigger) {
+    val weeklyData = remember(dzikirRevision) {
         val sdfDate = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val todayKey = trackerRepository.getTodayDateKey()
         val cal = Calendar.getInstance()
@@ -83,18 +81,20 @@ fun WeeklyDzikirTrackerCard(
         weeklyData.count { it.isPagi } + weeklyData.count { it.isPetang }
     }
 
-    // Warna tema sesuai screenshot visual
-    val cardBg = if (isDark) Color(0xFF171717) else Color(0xFFF9F8F5)
-    val cardBorder = if (isDark) Color(0xFF2C2A28) else Color(0xFFE5E2DC)
-    val todayPillBg = if (isDark) Color(0xFF1E3827) else Color(0xFFE2F0D9)
-    val todayText = if (isDark) Color(0xFFA5D6A7) else Color(0xFF2E7D32)
-    val otherText = if (isDark) Color(0xFF8E8E93) else Color(0xFF757575)
+    // Mengikuti tema global aplikasi (Biru / Merah / Hijau Default / Dark Mode)
+    val scheme = MaterialTheme.colorScheme
+    val cardBg = scheme.surface
+    val cardBorder = scheme.outline.copy(alpha = if (isDark) 0.5f else 0.45f)
+    val todayPillBg = scheme.primaryContainer.copy(alpha = if (isDark) 0.55f else 0.85f)
+    val todayText = scheme.primary
+    val otherText = scheme.onSurfaceVariant
 
+    // Penanda kategori tetap konsisten di semua tema: Kuning untuk Pagi, Ungu untuk Petang
     val pagiActiveColor = Color(0xFFF3C445)
-    val pagiInactiveBorder = if (isDark) Color(0xFF6E5629) else Color(0xFFD4A338)
+    val pagiInactiveBorder = if (isDark) Color(0xFF7D632D) else Color(0xFFD4A338)
 
     val petangActiveColor = Color(0xFF9B96E8)
-    val petangInactiveBorder = if (isDark) Color(0xFF4C476E) else Color(0xFF827DCB)
+    val petangInactiveBorder = if (isDark) Color(0xFF56507E) else Color(0xFF827DCB)
 
     Column(
         modifier = modifier.fillMaxWidth()
@@ -132,7 +132,6 @@ fun WeeklyDzikirTrackerCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 weeklyData.forEach { day ->
-                    val interactionSource = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -160,7 +159,7 @@ fun WeeklyDzikirTrackerCard(
                                 color = if (day.isToday) todayText else otherText
                             )
 
-                            // Lingkaran Dzikir Pagi
+                            // Lingkaran Dzikir Pagi (kuning penuh hanya saat sesi dzikir pagi selesai)
                             Box(
                                 modifier = Modifier
                                     .size(15.dp)
@@ -172,17 +171,9 @@ fun WeeklyDzikirTrackerCard(
                                             Modifier.border(1.5.dp, pagiInactiveBorder, CircleShape)
                                         }
                                     )
-                                    .clickable(
-                                        interactionSource = interactionSource,
-                                        indication = null
-                                    ) {
-                                        trackerRepository.setDzikirChecked(day.dateKey, "pagi", !day.isPagi)
-                                        refreshTrigger++
-                                        onDataChanged?.invoke()
-                                    }
                             )
 
-                            // Lingkaran Dzikir Petang
+                            // Lingkaran Dzikir Petang (ungu penuh hanya saat sesi dzikir petang selesai)
                             Box(
                                 modifier = Modifier
                                     .size(15.dp)
@@ -194,14 +185,6 @@ fun WeeklyDzikirTrackerCard(
                                             Modifier.border(1.5.dp, petangInactiveBorder, CircleShape)
                                         }
                                     )
-                                    .clickable(
-                                        interactionSource = interactionSource,
-                                        indication = null
-                                    ) {
-                                        trackerRepository.setDzikirChecked(day.dateKey, "petang", !day.isPetang)
-                                        refreshTrigger++
-                                        onDataChanged?.invoke()
-                                    }
                             )
                         }
                     }

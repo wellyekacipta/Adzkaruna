@@ -3,6 +3,9 @@ package com.example.doaharianmuslimin.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.example.doaharianmuslimin.data.model.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -145,6 +148,34 @@ class TrackerRepository(private val context: Context) {
 
     fun setDzikirChecked(dateKey: String, id: String, checked: Boolean) {
         prefs.edit().putBoolean("dzikir_${dateKey}_$id", checked).apply()
+        notifyDzikirUpdated()
+    }
+
+    private fun dzikirItemsPrefKey(dateKey: String, waktu: DzikirWaktu): String {
+        return "dzikir_items_${dateKey}_${waktu.name.lowercase(Locale.US)}"
+    }
+
+    /**
+     * Mengambil himpunan ID bacaan dzikir yang telah diselesaikan pada [dateKey] dan [waktu].
+     * Status Dzikir Pagi dan Dzikir Petang tersimpan secara terpisah per tanggal lokal.
+     */
+    fun getCompletedDzikirItemIds(dateKey: String, waktu: DzikirWaktu): Set<String> {
+        val raw = prefs.getString(dzikirItemsPrefKey(dateKey, waktu), "") ?: ""
+        if (raw.isBlank()) return emptySet()
+        return raw.split(",").asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    /**
+     * Menandai satu item dzikir sebagai selesai untuk [dateKey] dan [waktu].
+     * Mengembalikan `true` jika item baru saja ditandai selesai (belum pernah selesai sebelumnya).
+     */
+    fun markDzikirItemCompleted(dateKey: String, waktu: DzikirWaktu, itemId: String): Boolean {
+        val current = getCompletedDzikirItemIds(dateKey, waktu)
+        if (current.contains(itemId)) return false
+        val updated = (current + itemId).sorted().joinToString(",")
+        prefs.edit().putString(dzikirItemsPrefKey(dateKey, waktu), updated).apply()
+        notifyDzikirUpdated()
+        return true
     }
 
     fun getTasbihCount(dateKey: String): Int {
@@ -154,6 +185,15 @@ class TrackerRepository(private val context: Context) {
     fun addTasbihCount(dateKey: String, count: Int = 33) {
         val current = getTasbihCount(dateKey)
         prefs.edit().putInt("tasbih_count_$dateKey", current + count).apply()
+    }
+
+    companion object {
+        private val _dzikirRevision = MutableStateFlow(0)
+        val dzikirRevision: StateFlow<Int> = _dzikirRevision.asStateFlow()
+
+        fun notifyDzikirUpdated() {
+            _dzikirRevision.value = _dzikirRevision.value + 1
+        }
     }
 
     // ==================== PUASA TRACKER & KALENDER ====================

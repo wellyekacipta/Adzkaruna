@@ -17,8 +17,11 @@ import com.example.doaharianmuslimin.data.model.XpActivityCategory
 import com.example.doaharianmuslimin.data.model.XpAwardResult
 import com.example.doaharianmuslimin.data.model.XpHistoryPeriodFilter
 import com.example.doaharianmuslimin.data.model.XpTransaction
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -35,6 +38,9 @@ class XpRepository private constructor(context: Context) {
 
     private val _stateVersion = MutableStateFlow(0L)
     val stateVersion: StateFlow<Long> = _stateVersion.asStateFlow()
+
+    private val _awardEvents = MutableSharedFlow<XpAwardResult>(extraBufferCapacity = 16)
+    val awardEvents: SharedFlow<XpAwardResult> = _awardEvents.asSharedFlow()
 
     companion object {
         private const val PREFS_XP = "adzkaruna_xp_prefs"
@@ -1143,7 +1149,7 @@ class XpRepository private constructor(context: Context) {
 
             val newLevel = LevelCalculator.calculateLevel(newTotalXp)
             val msg = if (grantedXp > 0) "+$grantedXp XP • $activityName" else messageWhenNoXp
-            return XpAwardResult(
+            val result = XpAwardResult(
                 awarded = grantedXp > 0,
                 xpGained = grantedXp,
                 newTotalXp = newTotalXp,
@@ -1153,6 +1159,10 @@ class XpRepository private constructor(context: Context) {
                 newlyUnlockedBadges = newBadges,
                 message = msg
             )
+            if (result.awarded || result.leveledUp || result.newlyUnlockedBadges.isNotEmpty()) {
+                _awardEvents.tryEmit(result)
+            }
+            return result
         } finally {
             db.endTransaction()
         }

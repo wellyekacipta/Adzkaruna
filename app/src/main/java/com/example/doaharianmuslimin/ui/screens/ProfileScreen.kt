@@ -42,6 +42,7 @@ import com.example.doaharianmuslimin.data.model.ArabicFontStyle
 import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
 import com.example.doaharianmuslimin.ui.theme.PrimaryTosca
+import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -69,8 +70,8 @@ fun ProfileScreen(
     val xpBadges = remember(xpStateVersion) { xpRepo.getBadgeStates() }
     val lastSignedAccount = remember(xpStateVersion) { xpRepo.getLastSignedInAccount() }
 
-    val initialStyle = currentArabicFontStyle ?: remember { prefs.getArabicFontStyle() }
-    var arabicFontStyle by remember(currentArabicFontStyle) { mutableStateOf(initialStyle) }
+    val globalArabicFontStyle by remember(context) { PreferencesManager.observeArabicFontStyle(context) }.collectAsState()
+    val arabicFontStyle = currentArabicFontStyle ?: globalArabicFontStyle
     var showArabicFontDialog by remember { mutableStateOf(false) }
 
     var currentUserName by remember(xpStats.account.displayName) { mutableStateOf(xpStats.account.displayName) }
@@ -394,6 +395,8 @@ fun ProfileScreen(
 
             // ==================== LEVEL & PENCAPAIAN (XP CARD) ====================
             item {
+                val xpTokens = rememberXpThemeTokens()
+                val scheme = MaterialTheme.colorScheme
                 val unlockedCount = remember(xpBadges) { xpBadges.count { it.isUnlocked } }
                 val levelText = if (xpStats.levelProgress.isMaxLevel) "LEVEL MAX" else "Level ${xpStats.levelProgress.level}"
                 Card(
@@ -402,8 +405,8 @@ fun ProfileScreen(
                         .clip(RoundedCornerShape(18.dp))
                         .clickable { onOpenXpScreen?.invoke() },
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF18142B)),
-                    border = BorderStroke(1.dp, Color(0xFF9F6EFF).copy(alpha = 0.5f))
+                    colors = CardDefaults.cardColors(containerColor = scheme.surface),
+                    border = BorderStroke(1.dp, xpTokens.xpBorder)
                 ) {
                     Column(
                         modifier = Modifier
@@ -419,14 +422,14 @@ fun ProfileScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = Color(0xFF6B3DF2).copy(alpha = 0.3f),
+                                    color = xpTokens.xpContainer,
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Default.Bolt,
                                             contentDescription = null,
-                                            tint = AccentGold,
+                                            tint = xpTokens.badgeIconTint,
                                             modifier = Modifier.size(22.dp)
                                         )
                                     }
@@ -437,25 +440,25 @@ fun ProfileScreen(
                                         text = levelText,
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFF7F5FF)
+                                        color = scheme.onSurface
                                     )
                                     Text(
                                         text = "${xpStats.levelProgress.totalXp} XP • Streak ${xpStats.currentStreak} hari • $unlockedCount/${xpBadges.size} Badge",
                                         fontSize = 11.5.sp,
-                                        color = Color(0xFFD0B7FF)
+                                        color = xpTokens.xpAccent
                                     )
                                 }
                             }
                             Icon(
                                 imageVector = Icons.Default.ChevronRight,
                                 contentDescription = "Buka Level & Pencapaian",
-                                tint = Color(0xFFD0B7FF)
+                                tint = xpTokens.xpAccent
                             )
                         }
                         LinearProgressIndicator(
                             progress = { xpStats.levelProgress.progressFraction },
-                            color = Color(0xFF9F6EFF),
-                            trackColor = Color(0xFF2D244D),
+                            color = xpTokens.xpAccentSoft,
+                            trackColor = xpTokens.xpTrack,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
@@ -659,10 +662,10 @@ fun ProfileScreen(
                 )
             }
 
-            // Font Arabic Info / Setting (Khusus Doa Harian)
+            // Font Arabic Info / Setting (Doa Harian serta Dzikir Pagi & Petang)
             item {
                 SettingTile(
-                    title = "Font Teks Arab (Doa)",
+                    title = "Font Teks Arab (Doa & Dzikir)",
                     subtitle = arabicFontStyle.title,
                     icon = Icons.Default.FontDownload,
                     onClick = { showArabicFontDialog = true }
@@ -1557,7 +1560,7 @@ fun ProfileScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Pilih gaya tulisan Arab untuk menu doa-doa harian:",
+                        text = "Pilih gaya tulisan Arab untuk menu Doa serta Dzikir Pagi & Petang:",
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1569,7 +1572,6 @@ fun ProfileScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable {
-                                    arabicFontStyle = fontOption
                                     prefs.setArabicFontStyle(fontOption)
                                     onArabicFontStyleChange?.invoke(fontOption)
                                     showArabicFontDialog = false
@@ -1595,7 +1597,6 @@ fun ProfileScreen(
                                 RadioButton(
                                     selected = isSelected,
                                     onClick = {
-                                        arabicFontStyle = fontOption
                                         prefs.setArabicFontStyle(fontOption)
                                         onArabicFontStyleChange?.invoke(fontOption)
                                         showArabicFontDialog = false

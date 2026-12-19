@@ -33,6 +33,7 @@ import com.example.doaharianmuslimin.data.model.KhgtMonthCalendar
 import com.example.doaharianmuslimin.data.model.KhgtRamadanCountdown
 import com.example.doaharianmuslimin.data.model.KhgtTodayData
 import com.example.doaharianmuslimin.ui.theme.AccentGold
+import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
 import com.example.doaharianmuslimin.ui.theme.topAppBarColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -699,6 +700,7 @@ fun IslamicCalendarScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    val xpTokens = rememberXpThemeTokens()
                     puasaOptions.forEach { type ->
                         val xpEligible = when (type) {
                             "Puasa Ramadhan" -> isRamadanPeriod
@@ -720,7 +722,7 @@ fun IslamicCalendarScreen(
                         }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (xpEligible) Color(0xFF7E57C2).copy(alpha = 0.14f)
+                            color = if (xpEligible) xpTokens.xpContainer
                             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (enabledOption) 0.5f else 0.25f),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -755,7 +757,7 @@ fun IslamicCalendarScreen(
                                     text = statusBadge,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (xpEligible) Color(0xFF7E57C2) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (xpEligible) xpTokens.xpAccent else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }

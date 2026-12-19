@@ -5,8 +5,29 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.example.doaharianmuslimin.R
 
+private val UtsmaniCachedFontFamily = FontFamily(
+    Font(R.font.uthmanic, FontWeight.Normal),
+    Font(R.font.uthmanic, FontWeight.Medium),
+    Font(R.font.uthmanic, FontWeight.SemiBold),
+    Font(R.font.uthmanic, FontWeight.Bold)
+)
+
+private val KfgqpcCachedFontFamily = FontFamily(
+    Font(R.font.kfgqpc_hafs, FontWeight.Normal),
+    Font(R.font.kfgqpc_hafs, FontWeight.Medium),
+    Font(R.font.kfgqpc_hafs, FontWeight.SemiBold),
+    Font(R.font.kfgqpc_hafs, FontWeight.Bold)
+)
+
+private val IsepMisbahCachedFontFamily = FontFamily(
+    Font(R.font.lpmq, FontWeight.Normal),
+    Font(R.font.lpmq, FontWeight.Medium),
+    Font(R.font.lpmq, FontWeight.SemiBold),
+    Font(R.font.lpmq, FontWeight.Bold)
+)
+
 /**
- * Pilihan Font Kaligrafi Teks Arab untuk Al-Qur'an per baris dan Doa-doa harian.
+ * Pilihan Font Kaligrafi Teks Arab untuk Doa harian serta Dzikir Pagi & Petang.
  *
  * 1. RASM_UTSMANI : Khat Naskhi khas Mushaf Al Madinah Standar Timur Tengah
  * 2. KFGQPC       : KFGQPC Uthman Taha Naskh (Percetakan Al-Qur'an Raja Fahd)
@@ -35,12 +56,8 @@ enum class ArabicFontStyle(
 
     val fontFamily: FontFamily
         get() = when (this) {
-            RASM_UTSMANI -> FontFamily(Font(R.font.uthmanic, FontWeight.Normal))
-            KFGQPC -> FontFamily(Font(R.font.kfgqpc_hafs, FontWeight.Normal))
-            ISEP_MISBAH -> FontFamily(
-                Font(R.font.lpmq, FontWeight.Normal),
-                Font(R.font.lpmq, FontWeight.Bold),
-                Font(R.font.lpmq, FontWeight.SemiBold)
-            )
+            RASM_UTSMANI -> UtsmaniCachedFontFamily
+            KFGQPC -> KfgqpcCachedFontFamily
+            ISEP_MISBAH -> IsepMisbahCachedFontFamily
         }
 }

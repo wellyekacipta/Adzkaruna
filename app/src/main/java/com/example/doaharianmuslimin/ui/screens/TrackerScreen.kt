@@ -45,6 +45,7 @@ import com.example.doaharianmuslimin.data.model.PrayerCheckItem
 import com.example.doaharianmuslimin.data.model.PrayerCheckStatus
 import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
+import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -407,9 +408,10 @@ fun TrackerScreen(
                             "Puasa Senin - Kamis" -> isSeninKamisToday
                             else -> true
                         }
+                        val xpTokens = rememberXpThemeTokens()
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (xpEligible) Color(0xFF7E57C2).copy(alpha = 0.14f)
+                            color = if (xpEligible) xpTokens.xpContainer
                             else if (enabledOption) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
                             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                             modifier = Modifier
@@ -446,7 +448,7 @@ fun TrackerScreen(
                                     text = statusBadge,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (xpEligible) Color(0xFF7E57C2) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (xpEligible) xpTokens.xpAccent else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -1026,10 +1028,11 @@ private fun ReportIbadahTabContent(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        val xpTokens = rememberXpThemeTokens()
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Color(0xFF7E57C2).copy(alpha = 0.12f),
-            border = BorderStroke(1.dp, Color(0xFF7E57C2).copy(alpha = 0.35f)),
+            color = xpTokens.xpContainer,
+            border = BorderStroke(1.dp, xpTokens.xpBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
@@ -1046,13 +1049,13 @@ private fun ReportIbadahTabContent(
                     )
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFF7E57C2).copy(alpha = 0.2f)
+                        color = xpTokens.xpAccent.copy(alpha = 0.16f)
                     ) {
                         Text(
                             text = if (alreadySubmitted) "Terkirim ✓" else "+5 XP",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF7E57C2),
+                            color = xpTokens.xpAccent,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
@@ -1117,7 +1120,10 @@ private fun ReportIbadahTabContent(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7E57C2))
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = xpTokens.xpAccent,
+                        contentColor = if (xpTokens.isDark) Color(0xFF1A0F2E) else Color.White
+                    )
                 ) {
                     Icon(
                         imageVector = if (alreadySubmitted) Icons.Default.Edit else Icons.AutoMirrored.Filled.Send,
@@ -1418,7 +1424,7 @@ private fun DzikirTabContent(
                         onClick = onNavigateToTasbih,
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text("Buka Tasbih Digital")
+                        Text("Buka Dzikir Harian")
                     }
                 }
             }

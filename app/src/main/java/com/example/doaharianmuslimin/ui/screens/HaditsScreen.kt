@@ -40,6 +40,7 @@ import com.example.doaharianmuslimin.data.model.Hadits
 import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
 import com.example.doaharianmuslimin.ui.theme.UthmanicFontFamily
+import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -238,11 +239,12 @@ fun HaditsScreen(
                 }
             }
 
+            val xpTokens = rememberXpThemeTokens()
             // Daily Hadits XP Progress Banner
             Surface(
-                color = Color(0xFF7E57C2).copy(alpha = 0.12f),
+                color = xpTokens.xpContainer,
                 shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, Color(0xFF7E57C2).copy(alpha = 0.3f)),
+                border = BorderStroke(1.dp, xpTokens.xpBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 4.dp)
@@ -264,7 +266,7 @@ fun HaditsScreen(
                         text = "${completedHaditsIds.size.coerceAtMost(XpRepository.HADITS_DAILY_CAP_COUNT)} / ${XpRepository.HADITS_DAILY_CAP_COUNT} (+3 XP/hadits)",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF7E57C2)
+                        color = xpTokens.xpAccent
                     )
                 }
             }
@@ -447,6 +449,7 @@ private fun HaditsCardItem(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            val xpTokens = rememberXpThemeTokens()
             // Action Buttons (Selesai +3 XP, Salin & Bagikan)
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -459,10 +462,10 @@ private fun HaditsCardItem(
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = if (isCompletedToday) Color(0xFF7E57C2).copy(alpha = 0.18f) else Color(0xFF7E57C2),
-                        contentColor = if (isCompletedToday) Color(0xFF7E57C2) else Color.White,
-                        disabledContainerColor = Color(0xFF7E57C2).copy(alpha = 0.18f),
-                        disabledContentColor = Color(0xFF7E57C2)
+                        containerColor = if (isCompletedToday) xpTokens.xpContainer else xpTokens.xpAccentSoft,
+                        contentColor = if (isCompletedToday) xpTokens.xpAccent else Color.White,
+                        disabledContainerColor = xpTokens.xpContainer,
+                        disabledContentColor = xpTokens.xpAccent
                     )
                 ) {
                     Icon(

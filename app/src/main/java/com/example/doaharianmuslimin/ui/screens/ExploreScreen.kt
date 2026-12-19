@@ -38,6 +38,7 @@ import com.example.doaharianmuslimin.data.SirahChapter
 import com.example.doaharianmuslimin.data.SirahRepository
 import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
+import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
 import kotlinx.coroutines.launch
 
 @Immutable
@@ -358,6 +359,7 @@ fun ExploreScreen(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
+                val xpTokens = rememberXpThemeTokens()
                 Button(
                     onClick = {
                         val res = xpRepo.recordSirahCompleted(chapter.id, chapter.title)
@@ -370,15 +372,15 @@ fun ExploreScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF7E57C2),
-                        disabledContainerColor = if (isCompletedToday) Color(0xFF7E57C2).copy(alpha = 0.18f)
+                        containerColor = xpTokens.xpAccentSoft,
+                        disabledContainerColor = if (isCompletedToday) xpTokens.xpContainer
                         else MaterialTheme.colorScheme.surfaceVariant
                     )
                 ) {
                     Icon(
                         imageVector = if (isCompletedToday) Icons.Default.CheckCircle else Icons.Default.TaskAlt,
                         contentDescription = null,
-                        tint = if (isCompletedToday) Color(0xFF7E57C2) else if (hasScrolledToBottom) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (isCompletedToday) xpTokens.xpAccent else if (hasScrolledToBottom) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -390,7 +392,7 @@ fun ExploreScreen(
                         },
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isCompletedToday) Color(0xFF7E57C2) else if (hasScrolledToBottom) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isCompletedToday) xpTokens.xpAccent else if (hasScrolledToBottom) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
@@ -507,10 +509,11 @@ private fun ExploreBody(
                 // Bagian Sirah Nabawiyah (Materi Resmi +5 XP, Maks 2 Materi/Hari)
                 if (filteredSirah.isNotEmpty()) {
                     item {
+                        val xpTokens = rememberXpThemeTokens()
                         Surface(
-                            color = Color(0xFF7E57C2).copy(alpha = 0.12f),
+                            color = xpTokens.xpContainer,
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, Color(0xFF7E57C2).copy(alpha = 0.3f)),
+                            border = BorderStroke(1.dp, xpTokens.xpBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -537,7 +540,7 @@ private fun ExploreBody(
                                     text = "${completedSirahToday.size.coerceAtMost(XpRepository.SIRAH_DAILY_CAP_COUNT)}/${XpRepository.SIRAH_DAILY_CAP_COUNT} hari ini",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF7E57C2)
+                                    color = xpTokens.xpAccent
                                 )
                             }
                         }
@@ -548,6 +551,7 @@ private fun ExploreBody(
                         key = { it.id },
                         contentType = { "SirahChapter" }
                     ) { chapter ->
+                        val xpTokens = rememberXpThemeTokens()
                         val isDoneToday = completedSirahToday.contains(chapter.id)
                         val isDoneAllTime = completedSirahAllTime.contains(chapter.id)
                         Card(
@@ -559,7 +563,7 @@ private fun ExploreBody(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = BorderStroke(
                                 1.dp,
-                                if (isDoneToday) Color(0xFF7E57C2).copy(alpha = 0.5f)
+                                if (isDoneToday) xpTokens.xpBorder
                                 else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                             )
                         ) {
@@ -571,7 +575,7 @@ private fun ExploreBody(
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (isDoneToday) Color(0xFF7E57C2).copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer,
+                                    color = if (isDoneToday) xpTokens.xpContainer else MaterialTheme.colorScheme.primaryContainer,
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -579,7 +583,7 @@ private fun ExploreBody(
                                             text = "${chapter.orderNumber}",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 14.sp,
-                                            color = if (isDoneToday) Color(0xFF7E57C2) else MaterialTheme.colorScheme.primary
+                                            color = if (isDoneToday) xpTokens.xpAccent else MaterialTheme.colorScheme.primary
                                         )
                                     }
                                 }
@@ -611,7 +615,7 @@ private fun ExploreBody(
                                     Icon(
                                         imageVector = Icons.Default.CheckCircle,
                                         contentDescription = "Selesai",
-                                        tint = if (isDoneToday) Color(0xFF7E57C2) else MaterialTheme.colorScheme.primary,
+                                        tint = if (isDoneToday) xpTokens.xpAccent else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 } else {

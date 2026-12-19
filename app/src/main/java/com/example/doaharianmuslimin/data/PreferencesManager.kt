@@ -9,6 +9,9 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -63,6 +66,27 @@ class PreferencesManager(private val context: Context) {
         private const val KEY_QURAN_FAVORITES = "key_quran_favorites_json"
         private const val KEY_DOA_HISTORY = "key_doa_reading_history_json"
         private const val KEY_QURAN_DAILY_READ_LOG = "key_quran_daily_read_log"
+
+        private val _arabicFontStyleFlow = MutableStateFlow<ArabicFontStyle?>(null)
+        private val _arabicFontSizeFlow = MutableStateFlow<Float?>(null)
+
+        fun observeArabicFontStyle(context: Context): StateFlow<ArabicFontStyle> {
+            val existing = _arabicFontStyleFlow.value
+            if (existing == null) {
+                _arabicFontStyleFlow.value = PreferencesManager(context.applicationContext).getArabicFontStyle()
+            }
+            @Suppress("UNCHECKED_CAST")
+            return _arabicFontStyleFlow as StateFlow<ArabicFontStyle>
+        }
+
+        fun observeArabicFontSize(context: Context): StateFlow<Float> {
+            val existing = _arabicFontSizeFlow.value
+            if (existing == null) {
+                _arabicFontSizeFlow.value = PreferencesManager(context.applicationContext).getArabicFontSize()
+            }
+            @Suppress("UNCHECKED_CAST")
+            return _arabicFontSizeFlow as StateFlow<Float>
+        }
     }
 
     // --- Adhan & Sholat Preferences ---
@@ -144,6 +168,7 @@ class PreferencesManager(private val context: Context) {
 
     fun setArabicFontSize(sizeSp: Float) {
         prefs.edit().putFloat(KEY_ARABIC_FONT_SIZE, sizeSp).apply()
+        _arabicFontSizeFlow.value = sizeSp
     }
 
     fun getArabicFontStyle(): ArabicFontStyle {
@@ -157,6 +182,7 @@ class PreferencesManager(private val context: Context) {
 
     fun setArabicFontStyle(style: ArabicFontStyle) {
         prefs.edit().putString(KEY_ARABIC_FONT_STYLE, style.name).apply()
+        _arabicFontStyleFlow.value = style
     }
 
     fun isShowLatin(): Boolean {

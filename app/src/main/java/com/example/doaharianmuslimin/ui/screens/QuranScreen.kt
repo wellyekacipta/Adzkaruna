@@ -91,6 +91,7 @@ import com.example.doaharianmuslimin.data.model.QuranSurah
 import com.example.doaharianmuslimin.ui.theme.AccentGold
 import com.example.doaharianmuslimin.ui.theme.PrimaryTosca
 import com.example.doaharianmuslimin.ui.theme.PrimaryToscaDark
+import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
 import com.example.doaharianmuslimin.ui.theme.UthmanicFontFamily
 import com.example.doaharianmuslimin.ui.theme.IndoPakFontFamily
 import java.text.SimpleDateFormat
@@ -1372,18 +1373,20 @@ fun QuranScreen(
                                                 }
 
                                                 // Tombol Selesai Halaman (+5 XP)
+                                                val xpTokens = rememberXpThemeTokens()
                                                 val isPageCompletedToday = remember(xpStateVersion, currentMushafPage) {
                                                     xpRepo.isQuranPageCompletedToday(currentMushafPage)
                                                 }
+                                                val filledContentColor = if (xpTokens.isDark) Color(0xFF1A0F2E) else Color.White
                                                 Box(
                                                     modifier = Modifier
                                                         .border(
                                                             0.8.dp,
-                                                            if (isPageCompletedToday) Color(0xFF7E57C2) else Color(0xFF7E57C2).copy(alpha = 0.8f),
+                                                            if (isPageCompletedToday) xpTokens.xpBorder else xpTokens.xpAccent,
                                                             RoundedCornerShape(3.dp)
                                                         )
                                                         .background(
-                                                            if (isPageCompletedToday) Color(0xFF7E57C2).copy(alpha = 0.16f) else Color(0xFF7E57C2),
+                                                            if (isPageCompletedToday) xpTokens.xpContainer else xpTokens.xpAccent,
                                                             shape = RoundedCornerShape(3.dp)
                                                         )
                                                         .clickable(enabled = !isPageCompletedToday) {
@@ -1404,7 +1407,7 @@ fun QuranScreen(
                                                         Icon(
                                                             imageVector = if (isPageCompletedToday) Icons.Default.CheckCircle else Icons.Default.TaskAlt,
                                                             contentDescription = null,
-                                                            tint = if (isPageCompletedToday) Color(0xFF7E57C2) else Color.White,
+                                                            tint = if (isPageCompletedToday) xpTokens.xpAccent else filledContentColor,
                                                             modifier = Modifier.size(10.dp)
                                                         )
                                                         Spacer(modifier = Modifier.width(3.dp))
@@ -1412,7 +1415,7 @@ fun QuranScreen(
                                                             text = if (isPageCompletedToday) "Selesai ✓" else "Selesai +5 XP",
                                                             fontSize = 8.5.sp,
                                                             fontWeight = FontWeight.Black,
-                                                            color = if (isPageCompletedToday) Color(0xFF7E57C2) else Color.White,
+                                                            color = if (isPageCompletedToday) xpTokens.xpAccent else filledContentColor,
                                                             letterSpacing = 0.2.sp,
                                                             style = TextStyle(
                                                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -1829,6 +1832,7 @@ fun QuranScreen(
                                                             }
 
                                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                                val sheetXpTokens = rememberXpThemeTokens()
                                                                 val sheetVerseKey = "$ayatSurahNum:${ayatItem.number}"
                                                                 val isSheetAyatRead = todayReadVerseKeys.contains(sheetVerseKey)
                                                                 FilledTonalButton(
@@ -1841,10 +1845,10 @@ fun QuranScreen(
                                                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                                                     modifier = Modifier.height(28.dp),
                                                                     colors = ButtonDefaults.filledTonalButtonColors(
-                                                                        containerColor = if (isSheetAyatRead) Color(0xFF7E57C2).copy(alpha = 0.18f) else Color(0xFF7E57C2),
-                                                                        contentColor = if (isSheetAyatRead) Color(0xFF7E57C2) else Color.White,
-                                                                        disabledContainerColor = Color(0xFF7E57C2).copy(alpha = 0.18f),
-                                                                        disabledContentColor = Color(0xFF7E57C2)
+                                                                        containerColor = if (isSheetAyatRead) sheetXpTokens.xpContainer else sheetXpTokens.xpAccent,
+                                                                        contentColor = if (isSheetAyatRead) sheetXpTokens.xpAccent else if (sheetXpTokens.isDark) Color(0xFF1A0F2E) else Color.White,
+                                                                        disabledContainerColor = sheetXpTokens.xpContainer,
+                                                                        disabledContentColor = sheetXpTokens.xpAccent
                                                                     )
                                                                 ) {
                                                                     Text(if (isSheetAyatRead) "✓" else "+1 XP", fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
@@ -3066,11 +3070,12 @@ fun SurahPerBarisPage(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "quran_xp_banner_$surahNumber") {
+                val xpTokens = rememberXpThemeTokens()
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = Color(0xFF7E57C2).copy(alpha = 0.12f),
+                    color = xpTokens.xpContainer,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, Color(0xFF7E57C2).copy(alpha = 0.3f))
+                    border = BorderStroke(1.dp, xpTokens.xpBorder)
                 ) {
                     Row(
                         modifier = Modifier
@@ -3083,7 +3088,7 @@ fun SurahPerBarisPage(
                             text = "XP Ayat Hari Ini: $todayQuranVerseXp / ${XpRepository.QURAN_VERSE_DAILY_CAP_XP} XP",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF7E57C2)
+                            color = xpTokens.xpAccent
                         )
                         Text(
                             text = "+1 XP/ayat • +5 XP/hal",
@@ -3382,6 +3387,7 @@ fun SurahPerBarisPage(
                         Spacer(modifier = Modifier.height(10.dp))
 
                         val verseKey = "$surahNumber:${ayat.verseNumber}"
+                        val xpTokens = rememberXpThemeTokens()
                         val isAyatReadToday = todayReadVerseKeys.contains(verseKey)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -3394,12 +3400,12 @@ fun SurahPerBarisPage(
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.height(30.dp),
-                                border = BorderStroke(1.dp, Color(0xFF7E57C2).copy(alpha = 0.55f))
+                                border = BorderStroke(1.dp, xpTokens.xpBorder)
                             ) {
                                 Icon(
                                     imageVector = if (isAyatReadToday) Icons.Default.CheckCircle else Icons.Default.TaskAlt,
                                     contentDescription = null,
-                                    tint = Color(0xFF7E57C2),
+                                    tint = xpTokens.xpAccent,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
@@ -3407,7 +3413,7 @@ fun SurahPerBarisPage(
                                     text = if (isAyatReadToday) "Ayat Selesai ✓" else "Selesai Ayat (+1 XP)",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF7E57C2)
+                                    color = xpTokens.xpAccent
                                 )
                             }
 

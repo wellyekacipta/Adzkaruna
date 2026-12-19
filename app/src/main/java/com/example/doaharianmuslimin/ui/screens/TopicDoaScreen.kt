@@ -126,7 +126,7 @@ fun TopicDoaScreen(
     val prefs = remember { PreferencesManager(context) }
     var arabicFontSize by remember { mutableFloatStateOf(prefs.getArabicFontSize()) }
     var showLatin by remember { mutableStateOf(prefs.isShowLatin()) }
-    val arabicFontStyle = remember { prefs.getArabicFontStyle() }
+    val arabicFontStyle by remember(context) { PreferencesManager.observeArabicFontStyle(context) }.collectAsState()
     var detailDoa by remember { mutableStateOf<Doa?>(null) }
 
     var selectedTopic by remember { mutableStateOf<TopicItem?>(null) }

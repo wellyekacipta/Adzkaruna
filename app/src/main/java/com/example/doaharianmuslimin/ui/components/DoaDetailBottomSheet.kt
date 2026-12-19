@@ -32,6 +32,7 @@ import com.example.doaharianmuslimin.data.xp.XpRepository
 import com.example.doaharianmuslimin.ui.theme.AccentGold
 import com.example.doaharianmuslimin.ui.theme.PrimaryTosca
 import com.example.doaharianmuslimin.ui.theme.UthmanicFontFamily
+import com.example.doaharianmuslimin.ui.theme.rememberXpThemeTokens
 
 private val FootnoteParagraphRegex = Regex("^\\[\\d+\\].*", RegexOption.DOT_MATCHES_ALL)
 
@@ -58,7 +59,8 @@ fun DoaDetailBottomSheet(
         xpRepo.getTodayCompletedDoaIds().contains(doa.id)
     }
     var xpFeedbackMessage by remember(doa.id) { mutableStateOf<String?>(null) }
-    val effectiveArabicFontFamily = arabicFontFamily ?: remember(prefs.getArabicFontStyle()) { prefs.getArabicFontStyle().fontFamily }
+    val globalFontStyle by remember(context) { PreferencesManager.observeArabicFontStyle(context) }.collectAsState()
+    val effectiveArabicFontFamily = arabicFontFamily ?: globalFontStyle.fontFamily
     val vibrator = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager
@@ -235,14 +237,14 @@ fun DoaDetailBottomSheet(
                             .fillMaxWidth()
                             .padding(20.dp)
                     ) {
-                        Text(
+                        AdzkarunaArabicText(
                             text = doa.arabic,
                             color = MaterialTheme.colorScheme.primary,
-                            fontFamily = effectiveArabicFontFamily,
                             fontSize = arabicFontSize.sp,
                             lineHeight = (arabicFontSize * 1.55f).sp,
-                            textAlign = TextAlign.End,
+                            textAlign = TextAlign.Right,
                             fontWeight = FontWeight.Normal,
+                            overrideFontFamily = effectiveArabicFontFamily,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -524,6 +526,7 @@ fun DoaDetailBottomSheet(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            val xpTokens = rememberXpThemeTokens()
             // Completion Button for +3 XP (Membaca Doa)
             Button(
                 onClick = {
@@ -542,20 +545,20 @@ fun DoaDetailBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF7E57C2),
-                    disabledContainerColor = Color(0xFF7E57C2).copy(alpha = 0.2f)
+                    containerColor = xpTokens.xpAccentSoft,
+                    disabledContainerColor = xpTokens.xpContainer
                 )
             ) {
                 Icon(
                     imageVector = if (isCompletedToday) Icons.Default.CheckCircle else Icons.Default.TaskAlt,
                     contentDescription = null,
-                    tint = if (isCompletedToday) Color(0xFF7E57C2) else Color.White,
+                    tint = if (isCompletedToday) xpTokens.xpAccent else Color.White,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = if (isCompletedToday) "Doa Selesai Dibaca Hari Ini ✓" else "Selesai Membaca Doa (+3 XP)",
-                    color = if (isCompletedToday) Color(0xFF7E57C2) else Color.White,
+                    color = if (isCompletedToday) xpTokens.xpAccent else Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp
                 )
@@ -567,7 +570,7 @@ fun DoaDetailBottomSheet(
                     text = msg,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF7E57C2),
+                    color = xpTokens.xpAccent,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth()
                 )
